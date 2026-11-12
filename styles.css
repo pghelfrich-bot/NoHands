@@ -571,3 +571,23 @@ dialog.modal:not([open]){display:none}
 .plan-pages{display:flex;align-items:center;gap:6px}
 .plan-pages input{width:100%;min-width:0}
 .plan-ground-note{margin:2px 0 8px}
+.planprev-modal{width:min(900px,96vw);max-height:92vh;display:flex;flex-direction:column}
+.planprev-body{overflow:auto;flex:1;min-height:120px;margin:10px 0;display:flex;flex-direction:column;gap:10px}
+.pp-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.pp-head{display:flex;align-items:center;gap:6px;font-weight:650;margin-bottom:6px}
+.pp-title{flex:1;min-width:0}
+.pp-count{font-size:11.5px;font-weight:400;color:var(--ink-dim);margin-right:6px}
+.pp-row{display:flex;gap:10px;font-size:13px;margin:3px 0}
+.pp-k{flex:none;width:72px;color:var(--ink-dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}
+.pp-v{flex:1}
+.pp-slides{list-style:none;margin:6px 0;padding:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.pp-slides li{display:flex;align-items:baseline;gap:8px;font-size:13px;padding:4px 0}
+.pp-slides li + li{border-top:1px dashed var(--line)}
+.pp-kind{flex:none;width:92px;font-size:11px;color:var(--accent)}
+.pp-main{flex:1;min-width:0}
+.pp-bottom{color:var(--ink-dim);font-style:italic}
+.pp-pages{flex:none;font-size:11px;color:var(--ink-dim);white-space:nowrap}
+.pp-dim{color:var(--ink-dim)}
+.pp-x{flex:none;border:none;background:none;color:var(--ink-dim);cursor:pointer;font-size:12px;padding:0 4px}
+.pp-x:hover{color:#fca5a5}
+.planprev-body:focus{outline:none}

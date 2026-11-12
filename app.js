@@ -1712,7 +1712,7 @@ function proseToOutline(text){
 /* AI-assisted draft: same output shape as proseToOutline, via the Anthropic
    Messages API called directly from the browser */
 async function proseToOutlineAI(text, { key, model } = {}){
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await apiFetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -1721,8 +1721,8 @@ async function proseToOutlineAI(text, { key, model } = {}){
       'anthropic-dangerous-direct-browser-access': 'true',
     },
     body: JSON.stringify({
-      model: model || 'claude-sonnet-4-6',
-      max_tokens: 2000,
+      model: model || aiModel(),
+      max_tokens: 4000,
       system: OUTLINE_FORMAT_SPEC,
       messages: [{ role: 'user', content:
         'Turn the following source material into a LectureFlow outline following the format and guidance exactly. '
@@ -2416,6 +2416,241 @@ function planAlignment(deck){
   return { ok, nObj, nRoad, nQuiz, nWrap };
 }
 
+/* ---------- plan preview: review and reshape the plan before anything is built ----------
+   Shows the plan as objective → topic → slides → quiz question → wrap-up point.
+   Topics can be reordered or removed (objectives, roadmap, quiz and wrap-up stay
+   in step), single slides removed, and one topic re-planned with an instruction,
+   all before any image is fetched. */
+let planCtx = null;     // { deck, topic, src, flags, aboutMe, fill, verify }
+
+function planStructure(deck){
+  const sl = deck.slides;
+  const objSlide = sl.find(s => /objective/i.test(s.headline || '') && s.type === 'content');
+  const road = sl.find(s => s.type === 'roadmap');
+  const quiz = sl.find(s => s.type === 'takeaway' && /quiz/i.test(s.headline || ''));
+  const wrap = sl.find(s => s.type === 'takeaway' && /wrap|big picture/i.test(s.headline || ''));
+  const firstSec = sl.findIndex(s => s.type === 'section');
+  const pre = firstSec < 0 ? sl.filter(s => s.type !== 'takeaway') : sl.slice(0, firstSec);
+  const topics = [];
+  if (firstSec >= 0){
+    for (let i = firstSec; i < sl.length; i++){
+      const s = sl[i];
+      if (s.type === 'takeaway') break;
+      if (s.type === 'section') topics.push({ section: s, slides: [] });
+      else topics[topics.length - 1].slides.push(s);
+    }
+  }
+  const post = sl.filter(s => s.type === 'takeaway');
+  const roadPts = road ? road.annotations.filter(a => !/quiz/i.test(a.text)) : [];
+  return { objSlide, road, quiz, wrap, pre, topics, post, roadPts };
+}
+/* put the deck's slide list back together, renumbering "#N." objectives and "Topic N:" sections */
+function planReassemble(deck, st){
+  st.topics.forEach((t, k) => {
+    if (/^topic\s+\d+\s*:/i.test(t.section.headline || '')) t.section.headline = t.section.headline.replace(/^topic\s+\d+\s*:/i, `Topic ${k + 1}:`);
+  });
+  if (st.objSlide) st.objSlide.annotations.forEach((a, k) => {
+    for (const f of ['text', 'full', 'orig']) if (a[f]) a[f] = a[f].replace(/^#\d+\./, `#${k + 1}.`);
+  });
+  deck.slides = [...st.pre, ...st.topics.flatMap(t => [t.section, ...t.slides]), ...st.post];
+}
+/* move or remove the k-th entry of each aligned list (objective, roadmap stop, quiz question, wrap-up point) */
+function planAlignedLists(st){
+  const lists = [];
+  if (st.objSlide) lists.push(st.objSlide.annotations);
+  if (st.quiz) lists.push(st.quiz.annotations);
+  if (st.wrap) lists.push(st.wrap.annotations);
+  return lists;
+}
+function planMoveTopic(k, dir){
+  const d = planCtx.deck, st = planStructure(d), j = k + dir;
+  if (j < 0 || j >= st.topics.length) return;
+  [st.topics[k], st.topics[j]] = [st.topics[j], st.topics[k]];
+  for (const l of planAlignedLists(st)) if (l[k] && l[j]) [l[k], l[j]] = [l[j], l[k]];
+  if (st.road && st.roadPts[k] && st.roadPts[j]){
+    const a = st.road.annotations, ia = a.indexOf(st.roadPts[k]), ib = a.indexOf(st.roadPts[j]);
+    [a[ia], a[ib]] = [a[ib], a[ia]];
+  }
+  planReassemble(d, st);
+  renderPlanPreview();
+}
+function planRemoveTopic(k){
+  const d = planCtx.deck, st = planStructure(d);
+  if (st.topics.length <= 1) return;
+  if (!confirm(`Remove “${st.topics[k].section.headline}” and its ${st.topics[k].slides.length} slides, with its objective, quiz question and wrap-up point?`)) return;
+  for (const l of planAlignedLists(st)) if (l.length === st.topics.length) l.splice(k, 1);
+  if (st.road && st.roadPts.length === st.topics.length) st.road.annotations.splice(st.road.annotations.indexOf(st.roadPts[k]), 1);
+  st.topics.splice(k, 1);
+  planReassemble(d, st);
+  renderPlanPreview();
+}
+function planRemoveSlide(id){
+  const d = planCtx.deck;
+  d.slides = d.slides.filter(s => s.id !== id);
+  renderPlanPreview();
+}
+
+const REPLAN_SYS = OUTLINE_FORMAT_SPEC + `
+
+You are re-planning ONE topic of a lecture that is otherwise already planned. Write only that topic's slides, as outline slides numbered from 1:
+- First a TYPE: section slide whose HEADLINE is exactly the topic heading given.
+- Then 5-9 TYPE: content slides teaching the topic's objective, in the same style as the rest of the lecture: LAYOUT: scene for 2-6 organisms or objects side by side (POINTS as "Label | exact subject"), LAYOUT: profile for one taxonomic group, the default annotated layout for one subject with 2-4 short labels, series slides (same HEADLINE on consecutive slides) where a concept needs unpacking, and one class question or demo (LAYOUT: statement).
+- Every content slide has a CALLOUT bottom line (at most 12 words; about one in four a cliffhanger starting or ending with "…"), short concrete POINTS, and a FIGURE naming the exact subject. Add ROOTS / SAY where a technical term is introduced.
+- Follow the TEACHER'S REQUEST above all.
+- Do not write a title, roadmap, quiz or wrap-up slide, and do not repeat what the other topics already cover.
+- No em dashes. Output ONLY the outline slides. No commentary, no code fences.`;
+
+async function planRedoTopic(k){
+  const d = planCtx.deck, st = planStructure(d), t = st.topics[k];
+  const ask = prompt(`Re-plan “${t.section.headline}”.\nWhat should change? (e.g. "fewer slides, more on sea urchins", "add a demo", or leave blank for a fresh take)`, '');
+  if (ask === null) return;
+  const src = planCtx.src;
+  const obj = st.objSlide && st.objSlide.annotations[k] ? (st.objSlide.annotations[k].full || st.objSlide.annotations[k].text) : '';
+  const user = [
+    `LECTURE: ${planCtx.topic}`,
+    `TOPIC HEADING: ${t.section.headline}`,
+    obj ? `THIS TOPIC'S OBJECTIVE: ${obj}` : '',
+    `TEACHER'S REQUEST: ${ask.trim() || 'Take a fresh approach to this topic.'}`,
+    'THE CURRENT VERSION OF THIS TOPIC (to improve on):\n' + t.slides.map(s => `- ${s.headline}${s.callout ? ' → ' + s.callout : ''}`).join('\n'),
+    'THE OTHER TOPICS (do not repeat their content):\n' + st.topics.filter((x, i) => i !== k)
+      .map(x => `${x.section.headline}: ${x.slides.map(s => s.headline).filter(Boolean).join('; ')}`).join('\n'),
+    src ? `SOURCE TEXT (${src.book}, pp. ${src.from}–${src.to}):\n` + src.text : '',
+  ].filter(Boolean).join('\n\n');
+  planPrevStatus(`Re-planning “${t.section.headline}”…`);
+  planPrevBusy(true);
+  try {
+    const raw = await anthropicMessage({ system: REPLAN_SYS + (src ? GROUND_SYS : ''), user, maxTokens: 5000 });
+    const part = parseOutline('# x\n' + raw.replace(/^```[\w]*\n?|\n?```$/g, '').trim());
+    const slides = part.slides.filter(s => s.type === 'content');
+    if (!slides.length){ planPrevStatus('The new version came back empty, so the topic was left as it was', true); return; }
+    const st2 = planStructure(d);                      // the plan may have changed while waiting
+    const t2 = st2.topics.find(x => x.section.id === t.section.id);
+    if (!t2) return;
+    t2.slides = slides;
+    planReassemble(d, st2);
+    planPrevStatus(`“${t.section.headline}” re-planned: ${slides.length} slides`);
+    renderPlanPreview();
+  } catch (e){
+    planPrevStatus('Could not re-plan that topic (' + (e.message || 'error') + ')', true);
+  } finally { planPrevBusy(false); }
+}
+
+function planPrevStatus(msg, err){
+  const s = $('#planprev-status');
+  s.hidden = !msg;
+  s.textContent = msg || '';
+  s.classList.toggle('err', !!err);
+}
+function planPrevBusy(on){ $$('#planprev-modal button').forEach(b => { if (b.id !== 'planprev-cancel') b.disabled = on; }); }
+function slideSourcePages(s){ const m = (s.notes || '').match(/^Source:\s*(.+)$/m); return m ? m[1].trim() : ''; }
+function planSlideKind(s){
+  if (s.layout === 'scene') return 'scene';
+  if (s.layout === 'profile') return 'group';
+  if (s.layout === 'statement') return /\?|demo/i.test(s.headline || '') ? 'class question' : 'statement';
+  return s.layout || 'figure';
+}
+function openPlanPreview(){
+  planPrevStatus('');
+  renderPlanPreview();
+  $('#planprev-modal').showModal();
+}
+function renderPlanPreview(){
+  const d = planCtx.deck, st = planStructure(d), body = $('#planprev-body');
+  body.innerHTML = '';
+  const align = planAlignment(d);
+  const nContent = d.slides.filter(s => s.type === 'content').length;
+  const sum = $('#planprev-summary');
+  sum.textContent = `${d.title}: ${d.slides.length} slides in ${st.topics.length} topic${st.topics.length === 1 ? '' : 's'}`
+    + (planCtx.src ? `, built from ${planCtx.src.book} pp. ${planCtx.src.from}–${planCtx.src.to}` : '')
+    + (align.ok ? '. Objectives, topics, quiz and wrap-up line up one to one.'
+      : `. ⚠ Not lined up: ${align.nObj} objectives, ${align.nRoad} roadmap topics, ${align.nQuiz} quiz questions, ${align.nWrap} wrap-up points.`);
+  sum.className = 'check-summary' + (align.ok ? ' ok' : '');
+  const txt = a => a ? (a.full || a.text || '') : '';
+  const row = (label, value) => { const r = el('div', 'pp-row'); r.appendChild(el('span', 'pp-k', '', label)); r.appendChild(el('span', 'pp-v', '', value || '—')); return r; };
+  // opening
+  const open = el('div', 'pp-card');
+  open.appendChild(el('div', 'pp-head', '', 'Opening'));
+  const ul0 = el('ul', 'pp-slides');
+  for (const s of st.pre) ul0.appendChild(el('li', '', '', `${s.type === 'content' ? '' : s.type + ': '}${s.headline || d.title}${s.type === 'title' && s.callout ? ' — ' + s.callout : ''}`));
+  if (planCtx.aboutMe) ul0.insertBefore(el('li', 'pp-dim', '', 'your About-me slide (added after the title)'), ul0.children[1] || null);
+  open.appendChild(ul0);
+  body.appendChild(open);
+  // topics
+  st.topics.forEach((t, k) => {
+    const card = el('div', 'pp-card');
+    const head = el('div', 'pp-head');
+    head.appendChild(el('span', 'pp-title', '', t.section.headline || `Topic ${k + 1}`));
+    head.appendChild(el('span', 'pp-count', '', `${t.slides.length} slide${t.slides.length === 1 ? '' : 's'}`));
+    const btn = (label, title, fn, cls = '') => { const b = el('button', 'btn small ' + cls, '', label); b.type = 'button'; b.title = title; b.addEventListener('click', fn); head.appendChild(b); return b; };
+    btn('↑', 'Move this topic earlier', () => planMoveTopic(k, -1)).disabled = k === 0;
+    btn('↓', 'Move this topic later', () => planMoveTopic(k, 1)).disabled = k === st.topics.length - 1;
+    btn('✨ Redo', 'Re-plan just this topic, with an instruction', () => planRedoTopic(k));
+    btn('✕', 'Remove this topic', () => planRemoveTopic(k), 'danger').disabled = st.topics.length <= 1;
+    card.appendChild(head);
+    card.appendChild(row('Objective', txt(st.objSlide && st.objSlide.annotations[k])));
+    const ul = el('ul', 'pp-slides');
+    let prevHead = null;
+    for (const s of t.slides){
+      const li = el('li');
+      const series = prevHead && s.headline === prevHead;
+      li.appendChild(el('span', 'pp-kind', '', series ? '↳ series' : planSlideKind(s)));
+      const main = el('span', 'pp-main');
+      main.appendChild(el('span', '', '', s.headline || '(no headline)'));
+      if (s.callout) main.appendChild(el('span', 'pp-bottom', '', ' → ' + s.callout));
+      li.appendChild(main);
+      const pg = slideSourcePages(s);
+      if (pg) li.appendChild(el('span', 'pp-pages', '', pg));
+      const x = el('button', 'pp-x', '', '✕'); x.type = 'button'; x.title = 'Remove this slide';
+      x.addEventListener('click', () => planRemoveSlide(s.id));
+      li.appendChild(x);
+      ul.appendChild(li);
+      prevHead = s.headline;
+    }
+    card.appendChild(ul);
+    card.appendChild(row('Quiz', txt(st.quiz && st.quiz.annotations[k])));
+    card.appendChild(row('Wrap-up', txt(st.wrap && st.wrap.annotations[k])));
+    body.appendChild(card);
+  });
+  if (!st.topics.length) body.appendChild(el('p', 'modal-sub', '', `This plan has no topic sections. It has ${nContent} content slides; you can still build it, or open it as text to restructure.`));
+}
+/* build the reviewed plan into a deck */
+async function planBuildFromPreview(){
+  const c = planCtx;
+  if (!c) return;
+  const deck = c.deck;
+  // the look of the model deck: frame, plain labels, open bottom lines
+  deck.frame = true; deck.labelStyle = 'plain'; deck.bottomStyle = 'open'; deck.carryRoots = true;
+  const outline = deckToOutline(deck);
+  if (c.aboutMe){
+    const about = await loadAboutMe();
+    if (about){
+      const at = deck.slides.findIndex(s => s.type === 'title');
+      deck.slides.splice(at + 1, 0, cloneSlideFresh(about));
+    }
+  }
+  deck.origin = { outline, fp: structureFingerprint(deck), at: Date.now() };
+  if (c.src) deck.source = { book: c.src.book, from: c.src.from, to: c.src.to };
+  const align = planAlignment(deck);
+  $('#planprev-modal').close();
+  planCtx = null;
+  openDeck(deck);
+  addRoadmapRecaps();                       // the roadmap returns before each topic, current stop highlighted
+  const warn = align.ok ? '' : ` Check the alignment: ${align.nObj} objectives, ${align.nRoad} roadmap topics, ${align.nQuiz} quiz questions, ${align.nWrap} wrap-up points.`;
+  toast(`Built ${state.deck.slides.length} slides.${warn}`, 9000);
+  if (c.fill){
+    openFillFigures();
+    if ($('#fill-modal').open) fillAuto();
+  }
+  if (c.verify) runVerify();                // fact-check runs alongside the image search
+}
+function planPreviewAsText(){
+  $('#outline-text').value = deckToOutline(planCtx.deck);
+  $('#planprev-modal').close();
+  planCtx = null;
+  showScreen('outline');
+  toast('The plan is in the outline box. Edit it, then Build deck →', 8000);
+}
+
 async function planLecture(){
   const groundBook = $('#plan-book').value;
   let topic = $('#plan-topic').value.trim();
@@ -2494,29 +2729,9 @@ async function planLecture(){
     if (!deck.slides.length){ planStatus('The plan came back empty. Try again', true); return; }
     if (presenter) deck.presenter = presenter;
     if (course) deck.date = course;
-    // the look of the model deck: frame, plain labels, open bottom lines
-    deck.frame = true; deck.labelStyle = 'plain'; deck.bottomStyle = 'open'; deck.carryRoots = true;
-    if ($('#plan-aboutme').checked){
-      const about = await loadAboutMe();
-      if (about){
-        const at = deck.slides.findIndex(s => s.type === 'title');
-        deck.slides.splice(at + 1, 0, cloneSlideFresh(about));
-      }
-    }
-    deck.origin = { outline, fp: structureFingerprint(deck), at: Date.now() };
-    if (src) deck.source = { book: src.book, from: src.from, to: src.to };
-    const align = planAlignment(deck);
+    planCtx = { deck, topic, src, flags, aboutMe: $('#plan-aboutme').checked, fill: $('#plan-fill').checked, verify: !!(src && $('#plan-verify').checked) };
     $('#plan-modal').close();
-    openDeck(deck);
-    addRoadmapRecaps();                       // the roadmap returns before each topic, current stop highlighted
-    const warn = align.ok ? '' : ` Check the alignment: ${align.nObj} objectives, ${align.nRoad} roadmap topics, ${align.nQuiz} quiz questions, ${align.nWrap} wrap-up points.`;
-    toast(`Planned ${state.deck.slides.length} slides.${warn}`, 9000);
-    if ($('#plan-fill').checked){
-      openFillFigures();
-      if ($('#fill-modal').open) fillAuto();
-    }
-    // fact-check runs alongside the image search
-    if (src && $('#plan-verify').checked) runVerify();
+    openPlanPreview();
   } catch (e){
     planStatus('Could not plan the lecture (' + (e.message || 'error') + ')', true);
   } finally {
@@ -2615,21 +2830,77 @@ function deckTasteSample(deck){
 
 function loadTaste(){ try { return JSON.parse(localStorage.getItem(LS.taste) || 'null'); } catch (e){ return null; } }
 
-/* thin wrapper over the Anthropic Messages API (same browser-direct pattern as
-   proseToOutlineAI), used for taste synthesis */
+/* ---------- Anthropic API plumbing ----------
+   apiFetch: retries when the service is busy (429 / 529 / 5xx) or the network
+   blips, waiting as long as the service asks, so a burst of calls (Auto-fill
+   runs three slides at once) doesn't silently skip slides.
+   anthropicMessage: text in, text out. If a long reply is cut off at the
+   length limit it asks the model to carry on and stitches the parts together,
+   so a 40-slide plan can't quietly come back as a 25-slide deck. */
+const AI_MODELS = [
+  { id: 'claude-sonnet-5', label: 'Sonnet 5 (recommended)' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5 (most capable, costs more)' },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5 (fastest, cheapest)' },
+  { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6 (older)' },
+];
+const AI_FALLBACK_MODEL = 'claude-sonnet-4-6';
+function aiModel(){ return settings.aiModel || AI_MODELS[0].id; }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function apiFetch(url, opts, tries = 5){
+  let lastErr = null;
+  for (let k = 0; k < tries; k++){
+    let res;
+    try { res = await fetch(url, opts); }
+    catch (e){                                   // network blip
+      lastErr = e;
+      if (k >= 2) throw e;
+      await sleep(1200 * (k + 1));
+      continue;
+    }
+    if (![429, 500, 502, 503, 529].includes(res.status) || k === tries - 1) return res;
+    const ra = parseFloat(res.headers && res.headers.get && res.headers.get('retry-after'));
+    await sleep(Math.min(30000, (ra > 0 ? ra * 1000 : 1500 * Math.pow(2, k)) + Math.random() * 400));
+  }
+  throw lastErr || new Error('API unavailable');
+}
+function apiErrorText(status){
+  return status === 401 ? 'API 401 — check your key'
+    : status === 429 ? 'the AI service is rate-limiting this key; wait a minute and try again'
+    : status === 529 || status >= 500 ? 'the AI service is overloaded right now; try again shortly'
+    : 'API ' + status;
+}
 async function anthropicMessage({ system, user, maxTokens = 1500, model }){
   const key = settings.anthropicKey;
   if (!key) throw new Error('Add your Anthropic API key in Settings');
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': key,
-      'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: model || 'claude-sonnet-4-6', max_tokens: maxTokens,
-      system, messages: [{ role: 'user', content: user }] }),
-  });
-  if (!res.ok) throw new Error('API ' + res.status + (res.status === 401 ? ' — check your key' : ''));
-  const j = await res.json();
-  return (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+  let useModel = model || aiModel();
+  const messages = [{ role: 'user', content: user }];
+  let out = '';
+  for (let part = 0; part < 4; part++){
+    let res = await apiFetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': key,
+        'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: useModel, max_tokens: maxTokens, system, messages }),
+    });
+    // a model this key can't use: fall back once to the older default rather than failing
+    if (res.status === 404 && useModel !== AI_FALLBACK_MODEL && !model){
+      useModel = AI_FALLBACK_MODEL;
+      part--;
+      continue;
+    }
+    if (!res.ok) throw new Error(apiErrorText(res.status));
+    const j = await res.json();
+    const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+    out += text;
+    if (j.stop_reason !== 'max_tokens' || !text.trim()) break;
+    // cut off at the length limit: hand the partial reply back and ask it to carry on
+    messages.length = 1;
+    messages.push({ role: 'assistant', content: out.replace(/\s+$/, '') });
+    messages.push({ role: 'user', content: 'Your reply was cut off at the length limit. Continue from exactly where it stopped: do not repeat anything already written, do not add any comment, and keep the same format. If the last line was unfinished, start by completing that line.' });
+    // a cut mid-line is joined directly; a cut at a line end keeps its line break
+    out = /\n\s*$/.test(out) ? out.replace(/\s+$/, '') + '\n' : out.replace(/\s+$/, '');
+  }
+  return out.trim();
 }
 
 const TASTE_SYS = `You are building an evolving "lecture-design taste profile" for one teacher who builds image-first slide decks in an app called LectureFlow.
@@ -6794,7 +7065,7 @@ async function visionPick(slide, cands){
       content.push(u.img);
     });
     content.push({ type: 'text', text: 'Which candidate should go on this slide? JSON only.' });
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const res = await apiFetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key,
         'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -8730,7 +9001,7 @@ async function anthropicVisionAlt(dataUrl, context){
   try { small = await shrinkImage(dataUrl, 768, 0.8); } catch (e) { /* use original */ }
   const m = small.match(/^data:(image\/(?:jpeg|png|gif|webp));base64,(.+)$/i);
   if (!m) throw new Error('unsupported image');
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await apiFetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key,
       'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -9538,6 +9809,7 @@ function wireUI(){
     $('#set-removebg').value = settings.removebgKey || '';
     $('#set-photoroom').value = settings.photoroomKey || '';
     $('#set-anthropic').value = settings.anthropicKey || '';
+    $('#set-ai-model').value = aiModel();
     $('#set-google-key').value = settings.googleKey || '';
     $('#set-google-cx').value = settings.googleCx || '';
     $('#set-serper').value = settings.serperKey || '';
@@ -9554,6 +9826,7 @@ function wireUI(){
     settings.removebgKey = $('#set-removebg').value.trim();
     settings.photoroomKey = $('#set-photoroom').value.trim();
     settings.anthropicKey = $('#set-anthropic').value.trim();
+    settings.aiModel = $('#set-ai-model').value;
     settings.googleKey = $('#set-google-key').value.trim();
     settings.googleCx = $('#set-google-cx').value.trim();
     settings.serperKey = $('#set-serper').value.trim();
@@ -9769,6 +10042,9 @@ function wireUI(){
   $('#btn-home-plan').addEventListener('click', openPlanModal);
   $('#plan-cancel').addEventListener('click', () => $('#plan-modal').close());
   $('#plan-go').addEventListener('click', planLecture);
+  $('#planprev-build').addEventListener('click', planBuildFromPreview);
+  $('#planprev-text').addEventListener('click', planPreviewAsText);
+  $('#planprev-cancel').addEventListener('click', () => { $('#planprev-modal').close(); planCtx = null; });
   $('#plan-book').addEventListener('change', onPlanBookChange);
   $('#plan-chapter').addEventListener('change', onPlanChapterChange);
   $('#plan-from').addEventListener('input', updatePlanGroundNote);
