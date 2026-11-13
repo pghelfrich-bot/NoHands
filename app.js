@@ -1319,6 +1319,9 @@ function forExport(deck){ return settings.dedashExport !== false ? deEmDashDeck(
 function cleanDeck(deck){
   const d = JSON.parse(JSON.stringify(deck));
   for (const s of d.slides){
+    // these slides get projected on a whiteboard and written over: drop the HD
+    // background to plain white everywhere except the title and roadmap slides
+    if (s.type !== 'title' && s.type !== 'roadmap'){ s.noBg = true; s.theme = 'light'; }
     if (s.type !== 'content') continue;
     const style = contentLayout(s).annStyle;
     if (!['label', 'card', 'list'].includes(style)) continue;   // only figure-label styles; leave panels/tables/timelines
@@ -3402,7 +3405,8 @@ function renderSlide(slide, deck, opts = {}){
   const pal = palette(deck);
   const dark = isDark(slide);
   const accLine = dark ? pal.accent : pal.accentInk;
-  const bg = deck.background;
+  // a slide can opt out of the deck's HD background (clean, write-over slides)
+  const bg = slide.noBg ? null : deck.background;
   // an explicit Dark/Light theme choice overrides the photo's auto-detected
   // brightness, so the Theme dropdown visibly controls text treatment over a
   // background (and lets you correct a mis-classified photo)
@@ -3411,7 +3415,7 @@ function renderSlide(slide, deck, opts = {}){
   const cine = slide.type === 'content' && slide.images.length && effContentLayout(slide) === 'cinematic';
   const root = el('div', 'slide ' + (dark ? 'dark' : 'light') + bgCls + (cine ? ' cine' : '') + (deck.frame ? ' framed' : ''));
   root.dataset.type = slide.type;
-  root.style.background = dark ? pal.darkBg : pal.lightBg;
+  root.style.background = slide.noBg && !dark ? '#ffffff' : (dark ? pal.darkBg : pal.lightBg);
   root.style.setProperty('--lf-accent', cine ? pal.accent : accLine);
 
   if (bg && bg.src){
