@@ -1320,8 +1320,9 @@ function cleanDeck(deck){
   const d = JSON.parse(JSON.stringify(deck));
   for (const s of d.slides){
     // these slides get projected on a whiteboard and written over: drop the HD
-    // background to plain white everywhere except the title and roadmap slides
-    if (s.type !== 'title' && s.type !== 'roadmap'){ s.noBg = true; s.theme = 'light'; }
+    // background to plain white on the content slides. Title, roadmap, section
+    // and takeaway/recap slides keep it (nothing gets written on those).
+    if (s.type === 'content'){ s.noBg = true; s.theme = 'light'; }
     if (s.type !== 'content') continue;
     const style = contentLayout(s).annStyle;
     if (!['label', 'card', 'list'].includes(style)) continue;   // only figure-label styles; leave panels/tables/timelines
