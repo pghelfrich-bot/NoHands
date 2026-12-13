@@ -233,6 +233,20 @@ Design: free-text notes
 
     <div id="canvas-wrap"><div id="canvas-scale"><div id="canvas"></div></div></div>
 
+    <div id="ask-wrap">
+      <div id="ask-bar">
+        <span class="ask-spark" aria-hidden="true">✨</span>
+        <input id="ask-input" type="text" autocomplete="off" spellcheck="true" aria-label="Ask Claude to change this deck"
+          placeholder="Ask Claude, e.g. “Turn this slide into a scene with three cut-out birds” or “Make every takeaway shorter”   (Ctrl/Cmd+K)">
+        <button id="ask-go" class="btn primary small" title="Send to Claude (Enter). Everything it changes is one undo step">Ask</button>
+      </div>
+      <div id="ask-status" hidden>
+        <span id="ask-msg"></span>
+        <button id="ask-undo" class="btn small" hidden title="Undo everything Claude just changed">↶ Undo</button>
+        <button id="ask-close" class="btn ghost small" title="Dismiss">✕</button>
+      </div>
+    </div>
+
     <div id="notes-wrap">
       <label for="speaker-notes">Speaker notes</label>
       <textarea id="speaker-notes" placeholder="Notes only you will see while presenting…"></textarea>
