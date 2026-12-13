@@ -48,6 +48,7 @@
     <input id="course-title" type="text" placeholder="Course name, e.g. BIO 432 Wildlife Management">
     <label class="course-field">Textbook <select id="course-book"></select></label>
     <input id="course-meetings" type="text" placeholder="Schedule, e.g. 14 weeks, Mon/Wed/Fri">
+    <button id="course-export" class="btn primary small" type="button" title="Download the built lectures as Canvas modules: slides, accessible handout, slides without labels and the textbook reading for each">📦 Export for Canvas</button>
     <button id="course-delete" class="btn ghost small danger" type="button" title="Delete this course plan (its decks stay)">🗑</button>
   </div>
   <div id="course-body">
@@ -590,6 +591,35 @@ Design: free-text notes
 </dialog>
 
 <!-- ===================== PLAN A LECTURE ===================== -->
+<dialog id="cexport-modal" class="modal" style="width:min(640px,94vw)">
+  <h2>Export the course for Canvas</h2>
+  <p class="modal-sub">Each lecture becomes one module with the files you choose. Only built lectures can be exported.</p>
+  <div id="cx-lectures" class="cx-lectures"></div>
+  <h3 class="cx-h">In each module</h3>
+  <label class="check"><input type="checkbox" id="cx-overview" checked> Overview page (objectives, reading, list of files)</label>
+  <label class="check"><input type="checkbox" id="cx-slides" checked> Slides (PDF)</label>
+  <label class="check"><input type="checkbox" id="cx-handout" checked> Accessible handout (HTML, screen-reader friendly)</label>
+  <label class="check"><input type="checkbox" id="cx-clean" checked> Slides without labels (PDF, for students' own notes)</label>
+  <label class="check"><input type="checkbox" id="cx-reading" checked> The textbook pages the lecture is built from (PDF)</label>
+  <div id="cx-book-row" class="cx-book-row" hidden>
+    <span id="cx-book-msg" class="muted"></span>
+    <button id="cx-attach" class="btn small" type="button">📎 Attach the textbook PDF</button>
+  </div>
+  <label class="field">Textbook credit line (shown with every reading)
+    <input id="cx-credit" type="text" placeholder="e.g. Biology 2e by Clark et al., OpenStax, CC BY 4.0, openstax.org/details/books/biology-2e"></label>
+  <label class="field">Format
+    <select id="cx-format">
+      <option value="imscc">Canvas course package (.imscc): imports straight into Modules</option>
+      <option value="zip">Folders (.zip): one folder per lecture, to upload yourself</option>
+    </select></label>
+  <div id="cx-status" class="status" hidden></div>
+  <div class="modal-actions">
+    <button id="cx-cancel" class="btn ghost" type="button">Close</button>
+    <button id="cx-go" class="btn primary" type="button">Export</button>
+  </div>
+  <input id="file-cx-book" type="file" accept="application/pdf,.pdf" hidden>
+</dialog>
+
 <dialog id="plan-modal" class="modal plan-modal">
   <h2>🧭 Plan a lecture</h2>
   <p class="modal-sub">Give the topic and what students should get out of it. LectureFlow writes the whole lecture in your deck's shape: hook and reveal, objectives, a roadmap that returns before each topic, topics with series slides and class questions, then a quiz and wrap-up that mirror the objectives one to one.</p>

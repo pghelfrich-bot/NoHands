@@ -653,3 +653,10 @@ dialog.modal:not([open]){display:none}
 .cp-obj{margin:5px 0 0 62px;padding-left:16px;font-size:12.5px;color:var(--ink-dim);line-height:1.45}
 .cp-notes{margin:4px 0 0 62px;font-size:12px;color:var(--ink-dim);font-style:italic}
 @media (max-width:900px){#course-body{flex-direction:column}#course-chat-col{border-right:0;border-bottom:1px solid var(--line)}}
+
+/* course export */
+.cx-lectures{max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.cx-lec{display:block;font-size:13.5px;padding:3px 0}
+.cx-h{font-size:13px;margin:14px 0 4px;color:var(--ink-dim);text-transform:uppercase;letter-spacing:.6px}
+.cx-book-row{display:flex;align-items:center;gap:10px;margin:4px 0 10px 24px;font-size:13px}
+#cexport-modal .field input,#cexport-modal .field select{width:100%}
