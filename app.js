@@ -7024,19 +7024,23 @@ async function fillAuto(){
 
 /* ================= ✨ Ask Claude =================
    Type an instruction in plain English ("turn this slide into a scene with three
-   cut-out birds", "add a recap before Part 3", "make every takeaway shorter").
-   Claude sees a text version of the deck and answers with a short list of edit
-   operations; they are applied as ONE undo step. New or rebuilt slides go through
-   the normal outline parser, and the usual auto-fill finds their images. */
+   cut-out birds", "make the hawk photo bigger and put it on the left", "use a
+   photo of an osprey diving instead"). Claude sees a text version of the deck
+   (slides, labels, and each picture's position) plus, when a textbook is in the
+   library, the most relevant pages of it, and answers with edit operations.
+   They are applied as ONE undo step. New or rebuilt slides go through the normal
+   outline parser; picture searches and auto-fill use the usual textbook-first,
+   AI-checked search; new wording is fact-checked against the same pages. */
 
 const ASK_SYS = `You are the editing assistant inside LectureFlow, an app a university biology teacher uses to build image-first lecture decks. The teacher types an instruction; you change the deck by returning edit operations. You never talk to the student audience, only edit the deck.
 
-You receive the deck as numbered slides (the numbers are the slide positions right now), which slide the teacher is looking at ("this slide" means that one), and sometimes your last few exchanges with the teacher (so "make it shorter" refers back to them).
+You receive the deck as numbered slides (the numbers are the slide positions right now), which slide the teacher is looking at ("this slide" means that one), sometimes your last few exchanges with the teacher (so "make it shorter" refers back to them), and sometimes TEXTBOOK PAGES from the course textbook.
 
 How LectureFlow slides work:
 - TYPE is title, roadmap, section, content or takeaway. Section slides divide the lecture into parts ("Part 03 ..."); takeaway slides sum up. A slide marked "recap" is an automatic copy of the roadmap placed before a section; never edit or rebuild recap slides directly, use the "recaps" operation to regenerate them all.
 - On content slides the LABELS are short annotations placed around the image (2-9 words each, not full sentences unless the teacher wants them). The CALLOUT is the one-sentence takeaway/bottom line shown at the bottom. FIGURE says what the main image shows. NOTES are speaker notes only the teacher sees.
 - On a scene slide each label is one organism or object, cut out and floated on the slide, written "Label | exact species or object to picture". On a profile slide FIGURE is the big main photo and 2-3 labels are oval insets ("Label | what to picture").
+- Slides are 1280 wide and 720 tall (x to the right, y down, from the top-left corner). Each picture is listed with its number on that slide, what it shows, its box (x, y, width × height), its style (photo, cut-out with the background removed, oval, framed) and the label it belongs to. The headline sits across the top (about y 40-130) and the callout along the bottom (about y 600-690); keep pictures clear of them unless asked.
 
 Reply with ONLY a JSON object, no code fences, no commentary:
 {"reply": "<one or two plain sentences telling the teacher what you changed, or answering their question>",
@@ -7044,19 +7048,23 @@ Reply with ONLY a JSON object, no code fences, no commentary:
 
 Operations (slide numbers are the CURRENT positions shown to you; the app resolves them all against the deck as it was, so do not renumber after inserts or deletes):
 - {"op":"edit","slide":N,"set":{...},"labels":[...],"notes_append":"...","fill":false}
-    Small change that keeps the slide's images and label positions. "set" may contain any of: headline, callout, figure, notes, roots, say (strings; "" clears), type, layout, theme ("dark", "light" or "auto").
+    Change text or settings and keep the slide's pictures and label positions. "set" may contain any of: headline, callout, figure, notes, roots, say (strings; "" clears), type, layout, theme ("dark", "light" or "auto").
     "labels" (optional) is the complete new label list, in order, each a string, using "Label | subject" on scene/profile slides. Labels keep their positions by order.
     "notes_append" adds text to the end of the speaker notes (safer than rewriting notes you only see part of).
-- {"op":"replace","slide":N,"outline":"<one or more slides in LectureFlow outline format>","fill":true}
-    Rebuilds that slide from scratch (its images are dropped). Use it to change a slide into a different kind of slide (e.g. into a scene), or to split one slide into several (give several slides in the outline).
+- {"op":"replace","slide":N,"outline":"<one or more slides in LectureFlow outline format>","keep_images":true,"fill":true}
+    Rebuilds the slide's text and structure, for example to split it into several slides (give several in the outline). With "keep_images": true (the default, except when the new slide is a scene or profile) the old pictures move to the first new slide and are re-laid out to fit. Set it false when the old pictures no longer fit the new slide.
 - {"op":"insert","after":N,"outline":"<slides in outline format>","fill":true}
     Adds new slides after slide N (0 = at the very start).
 - {"op":"delete","slide":N}
 - {"op":"move","slide":N,"after":M}   (M = 0 puts it first)
+- {"op":"image","slide":N,"image":K, ...changes}
+    Changes picture K on slide N. Any of: "x","y","w","h" (numbers; give only "w" or only "h" to resize keeping its shape), "place" ("left", "right", "center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right" or "full" for the whole slide), "scale" (e.g. 1.3 = 30% bigger, keeping its centre), "cutout" (true removes the background, false restores the photo), "oval" (true/false), "border" (true/false: white frame), "order" ("front" or "back"), "remove": true.
+- {"op":"find_image","slide":N,"query":"<exact search, e.g. osprey diving for fish>","replace":K,"label":L,"cutout":false}
+    Searches the textbook and the web for a specific picture, has it checked, and places the best match. "replace": K swaps picture K for it in the same spot and style. "label": L (on scene/profile slides) puts it in label L's spot. Leave both out to add it as a new picture. Use this when the teacher wants a particular photo; write the query as concretely as possible (exact species, behaviour, setting).
 - {"op":"deck","set":{...}}   deck-wide settings: title, presenter, date, accent (ocean, forest, ember, plum, slate or indigo), motion (true/false: reveal labels one by one when presenting).
 - {"op":"recaps"}   rebuild the automatic roadmap-recap slide before every section.
 
-"fill": true means LectureFlow should find images for that slide afterwards (textbook figures first, then the web, checked by AI, with cut-outs on scene slides). Use it on new or rebuilt content slides, and on an edit only when the teacher asks for new pictures.
+"fill": true means LectureFlow should find pictures for that slide afterwards, if it has none (textbook figures first, then the web, checked by AI, with cut-outs on scene slides). Use it on new or rebuilt content slides; for one specific picture use find_image instead.
 
 Outline format for "replace" and "insert" (one slide per numbered block, numbered from 1 within that outline):
 1. TYPE: content
@@ -7068,11 +7076,15 @@ Outline format for "replace" and "insert" (one slide per numbered block, numbere
    CALLOUT: Eyesight, not smell, drives raptor hunting
    FIGURE: (what the central picture shows)
    NOTES: speaker notes
-LAYOUT may be omitted (the default annotated layout: one big image with labels around it) or be one of: scene, profile, comparison, table, timeline, quote, statement, gallery, cinematic. Write equations as LaTeX in $...$.
+LAYOUT may be omitted (the default annotated layout: one big picture with labels around it) or be one of: scene, profile, comparison, table, timeline, quote, statement, gallery, cinematic. Write equations as LaTeX in $...$.
+
+Facts:
+- When TEXTBOOK PAGES are given, base every factual claim you write (numbers, names, definitions, mechanisms) on them, and add the page to the speaker notes as "Source: p. N" (with notes_append, or NOTES in an outline). If the pages do not cover something the teacher asked for, write only what you are sure of and say in "reply" that it is not in the textbook pages, so the teacher can check it.
+- Without textbook pages, never invent statistics, dates or citations; leave out anything you are not sure of and say so in "reply".
 
 Rules:
-- Do exactly what was asked and nothing more. Prefer "edit" over "replace" whenever the slide's images can stay.
-- Keep the teacher's own wording and facts unless asked to change them. Never invent statistics, dates or citations; if a fact is needed that you are not sure of, leave it out and say so in "reply".
+- Do exactly what was asked and nothing more. Prefer "edit" over "replace", and "image" over "find_image", whenever that does the job.
+- Keep the teacher's own wording and facts unless asked to change them.
 - Match the style already in the deck: short labels, one-sentence callouts, no em dashes (use commas).
 - If the instruction is a question rather than a change, answer it in "reply" with "ops": [].
 - If the instruction is unclear or impossible, make no changes and say why in "reply".`;
@@ -7082,6 +7094,9 @@ let askHistory = [], askHistoryDeck = null, askBusy = false;
 function askLabelLine(a, sceneLike){
   const t = (a.text || a.full || '').replace(/\s+/g, ' ').trim();
   return sceneLike && a.subject && a.subject !== t ? `${t} | ${a.subject}` : t;
+}
+function askImageStyle(im){
+  return im.cutout ? 'cut-out' : im.oval ? 'oval' : im.border ? 'framed' : 'photo';
 }
 /* the deck as Claude sees it: compact, numbered, no image data */
 function askDeckText(deck, curIdx){
@@ -7105,14 +7120,20 @@ function askDeckText(deck, curIdx){
     if (s.annotations.length){
       const sceneLike = ['scene', 'profile'].includes(effContentLayout(s));
       out.push('   LABELS:');
-      s.annotations.forEach(a => out.push('   - ' + askLabelLine(a, sceneLike)));
+      s.annotations.forEach((a, k) => out.push(`   ${k + 1}) ` + askLabelLine(a, sceneLike)));
     }
     if (s.callout) out.push(`   CALLOUT: ${s.callout}`);
     if (s.figure) out.push(`   FIGURE: ${s.figure}`);
     if (s.images.length){
-      const what = s.images.map(im => (im.desc || (im.attr && im.attr.title) || '').replace(/\s+/g, ' ').trim().slice(0, 60)).filter(Boolean);
-      out.push(`   IMAGES: ${s.images.length}${what.length ? ' (' + what.slice(0, 4).join('; ') + ')' : ''}`);
-    } else if (s.type === 'content') out.push('   IMAGES: none yet');
+      out.push('   PICTURES:');
+      s.images.forEach((im, k) => {
+        const what = (im.desc || (im.attr && im.attr.title) || 'picture').replace(/\s+/g, ' ').trim().slice(0, 70);
+        const li = s.annotations.findIndex(a => a.img === im.id);
+        out.push(`   [${k + 1}] ${what} · box ${Math.round(im.x)},${Math.round(im.y)} ${Math.round(im.w)}×${Math.round(im.h)} · ${askImageStyle(im)}`
+          + (im.main ? ' · main photo' : '') + (li >= 0 ? ` · for label ${li + 1}` : '')
+          + (im.attr && im.attr.sourceName ? ` · from ${im.attr.sourceName}` : ''));
+      });
+    } else if (s.type === 'content') out.push('   PICTURES: none yet');
     const notes = (s.notes || '').trim();
     if (notes){
       const lim = i === curIdx ? 4000 : 280;
@@ -7122,6 +7143,55 @@ function askDeckText(deck, curIdx){
     out.push('');
   });
   return out.join('\n');
+}
+
+/* ---- the textbook pages most relevant to this request ----
+   A deck planned from a reading uses that reading (all of it when it is short).
+   Otherwise every textbook with text in the library is searched for the pages
+   that best match the instruction and the slides it is about. */
+const ASK_PAGE_CHARS = 3500, ASK_MAX_PAGES = 6;
+async function askSource(deck, ask, focusSlides){
+  try {
+    await loadBooks();
+    const books = (bookMeta || []).filter(b => b.hasText);
+    if (!books.length) return null;
+    const words = [ask, ...focusSlides.flatMap(s => [s.headline, s.figure, s.callout, ...s.annotations.map(a => a.full || a.text)])].join(' ');
+    const q = figTerms(words);
+    if (deck.source){
+      const whole = await sourceText(deck.source.book, deck.source.from, deck.source.to);
+      if (whole && whole.text.length <= 40000)
+        return { label: `${deck.source.book}, pp. ${deck.source.from}–${deck.source.to}`, text: whole.text };
+    }
+    if (!q.size) return null;
+    const pages = [];
+    for (const b of books){
+      if (deck.source && b.book !== deck.source.book) continue;
+      const texts = await bookText(b.book);
+      if (!texts) continue;
+      let lo = 1, hi = texts.length;
+      if (deck.source){ lo = clamp(pdfPageOf(b, deck.source.from), 1, texts.length); hi = clamp(pdfPageOf(b, deck.source.to), lo, texts.length); }
+      for (let p = lo; p <= hi; p++){
+        const t = texts[p - 1] || '';
+        if (t.length < 200) continue;
+        pages.push({ b, p, t, terms: figTerms(t) });
+      }
+    }
+    if (!pages.length) return null;
+    const df = new Map();
+    for (const pg of pages) for (const t of q) if (pg.terms.has(t)) df.set(t, (df.get(t) || 0) + 1);
+    const N = pages.length;
+    for (const pg of pages){
+      let sc = 0, hits = 0;
+      for (const t of q){ const n = df.get(t); if (n && pg.terms.has(t)){ sc += Math.log(1 + N / n); hits++; } }
+      pg.sc = hits >= 2 ? sc : 0;
+    }
+    const top = pages.filter(pg => pg.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, ASK_MAX_PAGES)
+      .sort((a, b) => a.b.book.localeCompare(b.b.book) || a.p - b.p);
+    if (!top.length) return null;
+    const text = top.map(pg => `[${pg.b.book}, p. ${printedPage(pg.b, pg.p)}]\n${pg.t.slice(0, ASK_PAGE_CHARS)}`).join('\n\n');
+    const bookNames = [...new Set(top.map(pg => pg.b.book))].join(', ');
+    return { label: `${bookNames}, pp. ${top.map(pg => printedPage(pg.b, pg.p)).join(', ')}`, text };
+  } catch (e){ return null; }
 }
 
 function askParse(raw){
@@ -7143,7 +7213,7 @@ function askOutlineSlides(text){
 function askSetLabels(s, labels){
   const fix = settings.dedashOutline !== false ? deEmDash : (x => x);
   const sceneLike = ['scene', 'profile'].includes(effContentLayout(s));
-  const next = labels.map((raw, i) => {
+  s.annotations = labels.map((raw, i) => {
     const [pt, subj] = String(raw).split(/\s+\|\s+/);
     const text = fix(pt.trim());
     const a = s.annotations[i] || { id: uid(), x: null, y: null };
@@ -7152,16 +7222,146 @@ function askSetLabels(s, labels){
     else if (!sceneLike) delete a.subject;
     return a;
   });
-  s.annotations = next;
 }
 
-/* apply one batch of operations; returns { changed: Set of slide ids, fill: [ids], errors: [] } */
+/* move the old slide's pictures onto its rebuilt version, re-laid out to fit */
+function askCarryImages(from, to){
+  if (!from.images.length) return;
+  const keep = from.images.map(im => ({ ...im }));
+  to.images = [];
+  for (const im of keep){
+    const nat = { w: im.w || 4, h: im.h || 3 };
+    to.images.push(Object.assign(im, defaultImagePlacement(to, nat.w, nat.h)));
+  }
+  // labels that pointed at a carried picture keep pointing at it (same ids)
+  if (['scene', 'profile'].includes(effContentLayout(to)))
+    to.annotations.forEach((a, i) => { const im = to.images[i]; if (im && !to.annotations.some(o => o.img === im.id)) a.img = im.id; });
+}
+
+/* picture geometry and style changes; returns a cut-out job when one is asked for */
+function askImageEdit(s, op){
+  const im = s.images[(op.image | 0) - 1];
+  if (!im) throw new Error(`no picture ${op.image} on that slide`);
+  if (op.remove){
+    s.images.splice(s.images.indexOf(im), 1);
+    s.annotations.forEach(a => { if (a.img === im.id) delete a.img; });
+    return null;
+  }
+  const num = v => typeof v === 'number' && isFinite(v) ? v : (typeof v === 'string' && v.trim() && isFinite(+v) ? +v : null);
+  const ratio = im.w && im.h ? im.h / im.w : 0.75;
+  const x = num(op.x), y = num(op.y), w = num(op.w), h = num(op.h), sc = num(op.scale);
+  if (sc && sc > 0){
+    const cx = im.x + im.w / 2, cy = im.y + im.h / 2;
+    im.w = Math.round(im.w * sc); im.h = Math.round(im.h * sc);
+    im.x = Math.round(cx - im.w / 2); im.y = Math.round(cy - im.h / 2);
+  }
+  if (w && !h){ im.w = Math.round(w); im.h = Math.round(w * ratio); }
+  else if (h && !w){ im.h = Math.round(h); im.w = Math.round(h / ratio); }
+  else if (w && h){ im.w = Math.round(w); im.h = Math.round(h); }
+  if (x !== null) im.x = Math.round(x);
+  if (y !== null) im.y = Math.round(y);
+  const place = String(op.place || '').toLowerCase().trim();
+  if (place){
+    const M = 40, top = 140, bottom = 590;               // keep clear of the headline and the callout
+    if (place === 'full'){ Object.assign(im, { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H }); }
+    else {
+      const fitH = bottom - top;
+      if (im.h > fitH){ im.w = Math.round(im.w * fitH / im.h); im.h = fitH; }
+      const midX = Math.round((SLIDE_W - im.w) / 2), midY = Math.round(top + (fitH - im.h) / 2);
+      im.x = /left/.test(place) ? M : /right/.test(place) ? SLIDE_W - M - im.w : midX;
+      im.y = /^top/.test(place) ? top : /^bottom/.test(place) ? bottom - im.h : midY;
+    }
+  }
+  // stay on the slide
+  im.w = clamp(im.w, 40, SLIDE_W * 1.2); im.h = clamp(im.h, 40, SLIDE_H * 1.2);
+  im.x = clamp(im.x, -im.w + 60, SLIDE_W - 60); im.y = clamp(im.y, -im.h + 60, SLIDE_H - 60);
+  if (typeof op.oval === 'boolean') im.oval = op.oval;
+  if (typeof op.border === 'boolean') im.border = op.border;
+  if (op.order === 'front' || op.order === 'back'){
+    s.images.splice(s.images.indexOf(im), 1);
+    op.order === 'front' ? s.images.push(im) : s.images.unshift(im);
+  }
+  if (op.cutout === false) im.cutout = false;
+  if (op.cutout === true && !im.cutout) return { kind: 'cutout', s, im };
+  return null;
+}
+
+/* remove a picture's background and fit the organism into the same box */
+async function askCutout(im){
+  if (!im.cutSrc){
+    const raw = await cutoutBestAvailable(im, {});
+    try { im.cutSrc = await shrinkImage(raw, 1200, 0.88); } catch (e){ im.cutSrc = raw; }
+    try { const tr = await trimAlpha(im.cutSrc); im.cutSrc = tr.src; Object.assign(im, fitRect(tr.w, tr.h, { x: im.x, y: im.y, w: im.w, h: im.h })); } catch (e){}
+  }
+  im.cutout = true; im.oval = false;
+}
+
+/* search for one specific picture, have it checked, and place it */
+async function askFindImage(s, op){
+  const query = String(op.query || '').trim();
+  if (!query) return { ok: false, why: 'no search given' };
+  let lib = [], web = [];
+  try { lib = (await Promise.all((await figLibMatchText(query, 3)).map(figLibResult))).filter(Boolean); } catch (e){}
+  try { web = (await fetchImages(query, { limit: 8 })).results.slice(0, 6); } catch (e){}
+  let order = [...lib, ...web];
+  if (!order.length) return { ok: false, why: `nothing found for “${query}”` };
+  if (settings.anthropicKey){
+    const judge = { headline: query, figure: `${query} (for a slide titled “${s.headline || ''}”)`, annotations: [] };
+    try { const v = await visionPick(judge, order); if (v) order = v.pick ? [v.pick] : []; } catch (e){}
+    if (!order.length) return { ok: false, why: `no good match for “${query}”` };
+  }
+  const old = op.replace ? s.images[(op.replace | 0) - 1] || null : null;
+  const ann = op.label ? s.annotations[(op.label | 0) - 1] || null
+    : old ? s.annotations.find(a => a.img === old.id) || null : null;
+
+  // scene / profile slides: the picture goes into its label's (or the main photo's) own spot
+  if (isFillLayout(s) && (ann || (old && old.main))){
+    const oldIdx = old ? s.images.indexOf(old) : -1;
+    const prev = ann && ann.img ? s.images.find(x => x.id === ann.img) : null;
+    const gone = old || prev;
+    if (gone){ s.images.splice(s.images.indexOf(gone), 1); s.annotations.forEach(a => { if (a.img === gone.id) delete a.img; }); }
+    const t = fillTargets(s).find(t => ann ? t.a === ann : t.kind === 'main');
+    if (t){
+      t.filled = false;
+      for (const r of order){
+        const im = await placeTarget(s, r, t);
+        if (im){
+          if (oldIdx >= 0){ s.images.splice(s.images.indexOf(im), 1); s.images.splice(oldIdx, 0, im); }
+          return { ok: true };
+        }
+      }
+      if (gone) s.images.splice(Math.max(0, oldIdx), 0, gone);   // nothing loaded: put the old one back
+      return { ok: false, why: `the pictures for “${query}” would not load` };
+    }
+  }
+  for (const r of order){
+    const im = await placeResultOnSlide(s, r);
+    if (!im) continue;
+    if (old){
+      Object.assign(im, fitRect(im.w, im.h, { x: old.x, y: old.y, w: old.w, h: old.h }));
+      if (!old.cutout && !im.cutout && !old.oval) Object.assign(im, { x: old.x, y: old.y, w: old.w, h: old.h });  // photos crop to fill the same box
+      im.border = !!old.border || im.border; im.oval = !!old.oval; im.main = !!old.main;
+      s.images.splice(s.images.indexOf(im), 1);
+      s.images.splice(s.images.indexOf(old), 1, im);
+      s.annotations.forEach(a => { if (a.img === old.id) a.img = im.id; });
+      if (old.cutout || op.cutout){ try { await askCutout(im); } catch (e){ im.oval = !!old.oval; } }
+    } else {
+      if (ann) ann.img = im.id;
+      if (op.cutout){ try { await askCutout(im); } catch (e){} }
+    }
+    return { ok: true };
+  }
+  return { ok: false, why: `the pictures for “${query}” would not load` };
+}
+
+/* apply one batch of operations. Text and layout changes happen at once; picture
+   searches and cut-outs come back as jobs to run afterwards. */
 function askApply(deck, ops){
   const fix = settings.dedashOutline !== false ? deEmDash : (x => x);
   const idAt = deck.slides.map(s => s.id);               // positions as Claude saw them
   const byNum = n => { const id = idAt[(n | 0) - 1]; return id ? deck.slides.find(s => s.id === id) || null : null; };
   const posOf = id => deck.slides.findIndex(s => s.id === id);
-  const changed = new Set(), fill = [], errors = [];
+  const changed = new Set(), wrote = new Set(), fill = [], jobs = [], errors = [];
   const lastAfter = {};                                   // keeps several inserts after one slide in order
   let recaps = false;
 
@@ -7174,11 +7374,14 @@ function askApply(deck, ops){
         if (s.recap){ errors.push(`slide ${op.slide} is an automatic recap`); continue; }
         const set = op.set || {};
         for (const k of ['headline', 'callout', 'figure', 'notes', 'roots', 'say'])
-          if (typeof set[k] === 'string') s[k] = k === 'notes' ? set[k] : fix(set[k].trim());
+          if (typeof set[k] === 'string'){
+            s[k] = k === 'notes' ? set[k] : fix(set[k].trim());
+            if (k === 'headline' || k === 'callout') wrote.add(s.id);
+          }
         if (set.type) s.type = normType(set.type);
         if ('layout' in set) s.layout = /^(auto|default|annotated|none)?$/i.test(String(set.layout || '').trim()) ? null : normLayoutName(set.layout);
         if ('theme' in set) s.theme = set.theme === 'dark' || set.theme === 'light' ? set.theme : null;
-        if (Array.isArray(op.labels)) askSetLabels(s, op.labels);
+        if (Array.isArray(op.labels)){ askSetLabels(s, op.labels); wrote.add(s.id); }
         if (typeof op.notes_append === 'string' && op.notes_append.trim())
           s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + op.notes_append.trim();
         changed.add(s.id);
@@ -7189,11 +7392,15 @@ function askApply(deck, ops){
         if (!s){ errors.push(`no slide ${op.slide}`); continue; }
         const fresh = askOutlineSlides(op.outline);
         if (!fresh.length){ errors.push(`slide ${op.slide}: empty rebuild`); continue; }
-        if (!op.keepTheme && s.theme) fresh.forEach(f => { if (f.type === s.type) f.theme = s.theme; });
+        if (s.theme) fresh.forEach(f => { if (f.type === s.type) f.theme = s.theme; });
+        const first = fresh[0];
+        const fillKind = first.type === 'content' && ['scene', 'profile'].includes(effContentLayout(first));
+        const keep = op.keep_images === undefined ? !fillKind : !!op.keep_images;
+        if (keep) askCarryImages(s, first);
         deck.slides.splice(posOf(s.id), 1, ...fresh);
-        lastAfter[s.id] = lastAfter[fresh[0].id] = fresh[fresh.length - 1].id;
-        idAt[idAt.indexOf(s.id)] = fresh[0].id;           // later ops on this number reach the new slide
-        fresh.forEach(f => { changed.add(f.id); if (op.fill !== false && f.type === 'content') fill.push(f.id); });
+        lastAfter[s.id] = lastAfter[first.id] = fresh[fresh.length - 1].id;
+        idAt[idAt.indexOf(s.id)] = first.id;              // later ops on this number reach the new slide
+        fresh.forEach(f => { changed.add(f.id); wrote.add(f.id); if (op.fill !== false && f.type === 'content') fill.push(f.id); });
       }
       else if (op.op === 'insert'){
         const fresh = askOutlineSlides(op.outline);
@@ -7209,14 +7416,14 @@ function askApply(deck, ops){
         }
         deck.slides.splice(at, 0, ...fresh);
         if (n > 0 && idAt[n - 1]) lastAfter[idAt[n - 1]] = fresh[fresh.length - 1].id;
-        fresh.forEach(f => { changed.add(f.id); if (op.fill !== false && f.type === 'content') fill.push(f.id); });
+        fresh.forEach(f => { changed.add(f.id); wrote.add(f.id); if (op.fill !== false && f.type === 'content') fill.push(f.id); });
       }
       else if (op.op === 'delete'){
         const s = byNum(op.slide);
         if (!s) continue;
         if (deck.slides.length <= 1){ errors.push('cannot delete the last slide'); continue; }
         deck.slides.splice(posOf(s.id), 1);
-        changed.delete(s.id);
+        changed.delete(s.id); wrote.delete(s.id);
       }
       else if (op.op === 'move'){
         const s = byNum(op.slide);
@@ -7225,6 +7432,19 @@ function askApply(deck, ops){
         const n = op.after | 0;
         const p = n > 0 && idAt[n - 1] ? posOf(idAt[n - 1]) : -1;
         deck.slides.splice(n <= 0 ? 0 : (p >= 0 ? p + 1 : deck.slides.length), 0, s);
+      }
+      else if (op.op === 'image'){
+        const s = byNum(op.slide);
+        if (!s){ errors.push(`no slide ${op.slide}`); continue; }
+        const job = askImageEdit(s, op);
+        if (job) jobs.push(job);
+        changed.add(s.id);
+      }
+      else if (op.op === 'find_image'){
+        const s = byNum(op.slide);
+        if (!s){ errors.push(`no slide ${op.slide}`); continue; }
+        jobs.push({ kind: 'find', s, op });
+        changed.add(s.id);
       }
       else if (op.op === 'deck'){
         const set = op.set || {};
@@ -7235,7 +7455,28 @@ function askApply(deck, ops){
       else if (op.op === 'recaps') recaps = true;
     } catch (e){ errors.push(e.message || 'an operation failed'); }
   }
-  return { changed, fill: [...new Set(fill)], errors, recaps };
+  return { changed, wrote, fill: [...new Set(fill)], jobs, errors, recaps };
+}
+
+/* check the wording Claude just wrote against the textbook pages it was given */
+async function askVerify(deck, ids, src){
+  const list = deck.slides.map((s, i) => ({ s, i })).filter(x => ids.has(x.s.id) && !x.s.recap && ['content', 'section', 'takeaway'].includes(x.s.type))
+    .map(({ s, i }) => ({ i, type: s.type, headline: s.headline || '', points: s.annotations.map(a => a.full || a.text).filter(Boolean), bottom: s.callout || '' }))
+    .filter(x => x.points.length || x.bottom || x.headline);
+  if (!list.length) return null;
+  const raw = await anthropicMessage({ system: VERIFY_SYS, maxTokens: 3000,
+    user: `SOURCE TEXT (${src.label}):\n${src.text}\n\nSLIDES:\n${JSON.stringify(list)}` });
+  const arr = JSON.parse((raw.match(/\[[\s\S]*\]/) || [raw])[0]);
+  const asked = new Set(list.map(x => x.i));
+  const flagged = [];
+  for (const r of arr){
+    const s = deck.slides[r.i];
+    if (!s || !asked.has(r.i)) continue;
+    const status = ['ok', 'partly', 'unsupported', 'wrong'].includes(r.status) ? r.status : 'partly';
+    s.ground = { status, pages: r.pages || '', issues: (r.issues || []).map(String).slice(0, 5), at: Date.now(), fp: groundFp(s) };
+    if (status !== 'ok') flagged.push(r.i + 1);
+  }
+  return { checked: list.length, flagged };
 }
 
 function askStatus(msg, { err = false, undo = false, busy = false } = {}){
@@ -7255,12 +7496,18 @@ async function askClaude(){
   const deck = state.deck;
   if (askHistoryDeck !== deck.id){ askHistory = []; askHistoryDeck = deck.id; }
   askBusy = true;
+  const unlock = () => { askBusy = false; input.disabled = false; $('#ask-go').disabled = false; };
   input.disabled = true; $('#ask-go').disabled = true;
   askStatus('Claude is working on it…', { busy: true });
+
+  // the slides this request is probably about: the current one plus any named by number
+  const named = [...ask.matchAll(/\bslides?\s+(\d+)/gi)].map(m => deck.slides[+m[1] - 1]).filter(Boolean);
+  const src = await askSource(deck, ask, [cur(), ...named].filter(Boolean));
   const taste = loadTaste();
   const user = [
     askHistory.length ? 'YOUR LAST EXCHANGES WITH THE TEACHER (oldest first):\n' + askHistory.map(h => `Teacher: ${h.ask}\nYou: ${h.reply}`).join('\n') : '',
     taste && taste.profile ? "THE TEACHER'S USUAL STYLE (match it when you write slides):\n" + taste.profile : '',
+    src ? `TEXTBOOK PAGES (${src.label}):\n${src.text}` : '',
     'THE DECK:\n' + askDeckText(deck, state.cur),
     `THE TEACHER IS LOOKING AT SLIDE ${state.cur + 1}.`,
     'INSTRUCTION: ' + ask,
@@ -7270,17 +7517,16 @@ async function askClaude(){
     res = askParse(await anthropicMessage({ system: ASK_SYS, user, maxTokens: 8000 }));
   } catch (e){
     askStatus('Claude could not do that (' + (e.message || 'error') + ')', { err: true });
-    askBusy = false; input.disabled = false; $('#ask-go').disabled = false; input.focus();
+    unlock(); input.focus();
     return;
   }
-  if (state.deck !== deck){ askBusy = false; input.disabled = false; $('#ask-go').disabled = false; return; }  // switched decks meanwhile
+  if (state.deck !== deck){ unlock(); return; }          // switched decks meanwhile
   askHistory.push({ ask, reply: res.reply || '(made changes)' });
   if (askHistory.length > 4) askHistory.shift();
 
   if (!res.ops.length){
     askStatus(res.reply || 'No changes were needed');
-    askBusy = false; input.disabled = false; $('#ask-go').disabled = false;
-    input.value = ''; input.focus();
+    unlock(); input.value = ''; input.focus();
     return;
   }
 
@@ -7301,18 +7547,42 @@ async function askClaude(){
   renderRail();
   selectSlide(state.cur);
   saveDeckNow();
-  const note = r.errors.length ? ` (skipped: ${r.errors.slice(0, 3).join('; ')})` : '';
   input.value = '';
-  askStatus((res.reply || 'Done') + note, { undo: true });
+  const base = res.reply || 'Done';
+  const notes = [...r.errors.map(e => 'skipped: ' + e)];
+  const show = (extra, busy) => askStatus([base, ...notes].join(' · ') + (extra ? ' · ' + extra : ''), { undo: true, busy });
+  show('', false);
+  const redraw = s => {
+    if (state.deck !== deck) return;
+    const i = deck.slides.indexOf(s);
+    if (i >= 0) refreshRailThumb(i);
+    if (i === state.cur) renderEditor();
+  };
 
-  // images for new or rebuilt slides, two at a time
+  // 1. specific pictures: searches and cut-outs, in order
+  if (r.jobs.length){
+    fillCancelled = false;
+    let k = 0;
+    for (const job of r.jobs){
+      k++;
+      show(job.kind === 'find' ? `finding “${job.op.query}” (${k} of ${r.jobs.length})…` : `cutting out a picture (${k} of ${r.jobs.length})…`, true);
+      try {
+        if (job.kind === 'find'){
+          const out = await askFindImage(job.s, job.op);
+          if (!out.ok) notes.push(out.why);
+        } else await askCutout(job.im);
+      } catch (e){ notes.push(job.kind === 'find' ? `could not place “${job.op.query}”` : 'could not cut that picture out'); }
+      redraw(job.s);
+    }
+  }
+
+  // 2. pictures for new or rebuilt slides, two at a time
   const todo = r.fill.map(id => deck.slides.find(s => s.id === id))
     .filter(s => s && s.type === 'content' && (isFillLayout(s) ? nextTarget(s) : !s.images.length));
   if (todo.length){
     fillCancelled = false;
     let done = 0, placed = 0;
-    const base = (res.reply || 'Done') + note;
-    askStatus(`${base} · finding images 0 of ${todo.length}…`, { undo: true, busy: true });
+    show(`finding pictures 0 of ${todo.length}…`, true);
     const queue = todo.slice();
     await Promise.all(Array.from({ length: Math.min(2, queue.length) }, async () => {
       while (queue.length){
@@ -7322,20 +7592,26 @@ async function askClaude(){
           if (ok) placed++;
         } catch (e){}
         done++;
-        if (state.deck !== deck) continue;
-        const i = deck.slides.indexOf(s);
-        if (i >= 0) refreshRailThumb(i);
-        if (i === state.cur) renderEditor();
-        askStatus(`${base} · finding images ${done} of ${todo.length}…`, { undo: true, busy: true });
+        redraw(s);
+        show(`finding pictures ${done} of ${todo.length}…`, true);
       }
     }));
-    if (state.deck === deck){
-      save();
-      askStatus(`${base} · images found for ${placed} of ${todo.length} slide${todo.length === 1 ? '' : 's'}${placed < todo.length ? ' (pick the rest in the Images panel)' : ''}`, { undo: true });
-    }
+    notes.push(`pictures found for ${placed} of ${todo.length} slide${todo.length === 1 ? '' : 's'}${placed < todo.length ? ' (pick the rest in the Images panel)' : ''}`);
   }
-  askBusy = false;
-  input.disabled = false; $('#ask-go').disabled = false;
+
+  // 3. fact-check the new wording against the textbook pages it was written from
+  if (src && r.wrote.size && state.deck === deck){
+    show('checking the new wording against the textbook…', true);
+    try {
+      const v = await askVerify(deck, r.wrote, src);
+      if (v) notes.push(v.flagged.length
+        ? `⚠ slide${v.flagged.length > 1 ? 's' : ''} ${v.flagged.join(', ')} ${v.flagged.length > 1 ? 'go' : 'goes'} beyond the textbook pages, see ✓ Check`
+        : '✓ checked against the textbook');
+    } catch (e){ notes.push('could not fact-check against the textbook'); }
+  } else if (!src && r.wrote.size) notes.push('not fact-checked (no textbook with text in 📚 Textbook figures)');
+
+  if (state.deck === deck){ save(); renderEditor(); renderRail(); show('', false); }
+  unlock();
   input.focus();
 }
 
