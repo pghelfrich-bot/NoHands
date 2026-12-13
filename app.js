@@ -8048,6 +8048,7 @@ async function addTextbookToLibrary(file, onStatus){
       for (let i = 0; i < pages; i++) if (texts[i] == null) texts[i] = '';
       const chapters = doc ? await pdfChapters(doc, texts) : [];
       await IDB.set(bookTextKey(book), JSON.stringify(texts));
+      try { await IDB.set(bookPdfKey(book), file); } catch (e){}   // the PDF itself: course export cuts readings out of it
       await loadBooks();
       bookMeta = bookMeta.filter(b => b.book !== book);
       bookMeta.push({ book, pages, offset: pageOffset(edges), chapters, hasText: read > 0, textPages: read, at: Date.now() });
@@ -8066,6 +8067,7 @@ async function removeBookFromLibrary(book){
     bookMeta = bookMeta.filter(b => b.book !== book);
     await saveBooks();
     try { await IDB.del(bookTextKey(book)); } catch (e){}
+    try { await IDB.del(bookPdfKey(book)); } catch (e){}
   }
   const gone = figLib.filter(f => f.book === book);
   for (const f of gone){ try { await IDB.del(figImgKey(f.id)); } catch (e){} }
@@ -10105,6 +10107,267 @@ function backupFlushLibrary(){
   if (typeof backupReady === 'function' && backupReady()) backupWriteFile(BK_LIBRARY_FILE, libraryPayload()).catch(() => {});
 }
 
+/* ================= 📦 course export for Canvas =================
+   One module per built lecture: an overview page (objectives, reading, credit),
+   the slides PDF, the accessible handout, the slides without labels (PDF) and
+   the textbook pages the lecture is built from, cut out of the original PDF
+   (the course uses open-access textbooks). Packaged as an IMS Common Cartridge
+   (.imscc), which Canvas imports as modules, or as plain folders in a .zip. */
+
+const PDFLIB_URL = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+const bookPdfKey = book => 'figlib:pdf:' + book;
+
+async function bookPdfStored(book){ try { return !!(await IDB.get(bookPdfKey(book))); } catch (e){ return false; } }
+
+function xmlEsc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c])); }
+function lectureLabel(l){ return [l.week ? `Week ${l.week}` : '', l.day || '', l.title || 'Lecture'].filter(Boolean).join(' · '); }
+
+/* pp. from–to of the book, as their own PDF */
+async function excerptPdf(srcDoc, meta, from, to, credit){
+  const { PDFDocument } = window.PDFLib;
+  const n = srcDoc.getPageCount();
+  const a = clamp(pdfPageOf(meta, from), 1, n), z = clamp(pdfPageOf(meta, to), a, n);
+  const out = await PDFDocument.create();
+  const pages = await out.copyPages(srcDoc, Array.from({ length: z - a + 1 }, (_, k) => a - 1 + k));
+  pages.forEach(p => out.addPage(p));
+  out.setTitle(`${meta.book}, pp. ${from}–${to}`);
+  out.setSubject(credit || `Excerpt from ${meta.book}`);
+  out.setCreator('LectureFlow');
+  return out.save();
+}
+
+function moduleOverviewHTML(c, l, files, credit){
+  const pg = parsePages(l.pages);
+  const items = files.map(f => `<li><a href="${encodeURI(f.name)}">${escHTML(f.title)}</a>${f.note ? ' <span class="note">' + escHTML(f.note) + '</span>' : ''}</li>`).join('\n');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escHTML(l.title)}: overview</title>
+<style>body{font:17px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+h1{font-size:1.7rem;margin:0 0 .3rem}.meta{color:#555;margin:0 0 1.4rem}h2{font-size:1.2rem;margin-top:1.8rem}
+.note{color:#555;font-size:.92em}.credit{margin-top:2rem;padding-top:1rem;border-top:1px solid #ccc;color:#444;font-size:.92em}</style></head>
+<body>
+<h1>${escHTML(l.title)}</h1>
+<p class="meta">${escHTML([c.title, l.week ? 'Week ' + l.week : '', l.day].filter(Boolean).join(' · '))}</p>
+${l.objectives && l.objectives.length ? `<h2>By the end of this lecture you should be able to</h2>\n<ol>\n${l.objectives.map(o => '<li>' + escHTML(o) + '</li>').join('\n')}\n</ol>` : ''}
+${pg && c.book ? `<h2>Reading</h2>\n<p>${escHTML(c.book)}, pages ${pg.from}–${pg.to}.</p>` : ''}
+<h2>In this module</h2>
+<ul>
+${items}
+</ul>
+${credit || (pg && c.book) ? `<p class="credit">${escHTML(credit || `The reading is an excerpt from ${c.book}, an open-access textbook, shared under its open license.`)}</p>` : ''}
+</body></html>`;
+}
+
+function courseScheduleHTML(c, credit){
+  const rows = c.lectures.map((l, i) => `<tr><td>${l.week || ''}</td><td>${escHTML(l.day || '')}</td><td>${escHTML(l.kind === 'lecture' ? l.title : `${l.title} (${l.kind})`)}</td><td>${l.pages && l.kind === 'lecture' ? 'pp. ' + escHTML(l.pages) : ''}</td></tr>`).join('\n');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escHTML(c.title || 'Course')}: schedule</title>
+<style>body{font:17px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #ddd;vertical-align:top}
+th{background:#f3f5f7}caption{text-align:left;font-weight:600;margin-bottom:.5rem}.credit{margin-top:2rem;color:#444;font-size:.92em}</style></head>
+<body>
+<h1>${escHTML(c.title || 'Course')}</h1>
+${c.meetings ? `<p>${escHTML(c.meetings)}</p>` : ''}
+${c.objectives ? `<h2>Course objectives</h2>\n<p>${escHTML(c.objectives).replace(/\n/g, '<br>')}</p>` : ''}
+<table>
+<caption>Schedule${c.book ? ' (readings from ' + escHTML(c.book) + ')' : ''}</caption>
+<thead><tr><th scope="col">Week</th><th scope="col">Day</th><th scope="col">Topic</th><th scope="col">Reading</th></tr></thead>
+<tbody>
+${rows}
+</tbody></table>
+${credit ? `<p class="credit">${escHTML(credit)}</p>` : ''}
+</body></html>`;
+}
+
+/* the Common Cartridge manifest: one module per lecture, each file a module item */
+function imsccManifest(c, modules){
+  let r = 0;
+  const res = [], orgs = [];
+  for (const m of modules){
+    const items = m.files.map(f => {
+      const id = 'RES' + (++r);
+      const href = encodeURI(f.path);
+      res.push(`    <resource identifier="${id}" type="webcontent" href="${href}">\n      <file href="${href}"/>\n    </resource>`);
+      return `        <item identifier="I${id}" identifierref="${id}">\n          <title>${xmlEsc(f.title)}</title>\n        </item>`;
+    });
+    orgs.push(`      <item identifier="MOD${orgs.length + 1}">\n        <title>${xmlEsc(m.title)}</title>\n${items.join('\n')}\n      </item>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="LF_${xmlEsc(c.id)}" xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1"
+  xmlns:lomimscc="http://ltsc.ieee.org/xsd/imsccv1p1/LOM/manifest"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1 http://www.imsglobal.org/profile/cc/ccv1p1/ccv1p1_imscp_v1p2_v1p0.xsd http://ltsc.ieee.org/xsd/imsccv1p1/LOM/manifest http://www.imsglobal.org/profile/cc/ccv1p1/LOM/ccv1p1_lommanifest_v1p0.xsd">
+  <metadata>
+    <schema>IMS Common Cartridge</schema>
+    <schemaversion>1.1.0</schemaversion>
+    <lomimscc:lom><lomimscc:general><lomimscc:title><lomimscc:string>${xmlEsc(c.title || 'Course')}</lomimscc:string></lomimscc:title></lomimscc:general></lomimscc:lom>
+  </metadata>
+  <organizations>
+    <organization identifier="ORG1" structure="rooted-hierarchy">
+      <item identifier="ROOT">
+${orgs.join('\n')}
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+${res.join('\n')}
+  </resources>
+</manifest>
+`;
+}
+
+/* ---- dialog ---- */
+async function openCourseExport(){
+  const c = courseCur;
+  if (!c) return;
+  const list = $('#cx-lectures');
+  list.innerHTML = '';
+  const lec = c.lectures.filter(l => l.kind === 'lecture');
+  if (!lec.length){ toast('Plan some lectures first'); return; }
+  for (const l of lec){
+    const row = el('label', 'check cx-lec');
+    const cb = el('input'); cb.type = 'checkbox'; cb.value = l.id; cb.checked = !!l.deckId; cb.disabled = !l.deckId;
+    row.appendChild(cb);
+    row.appendChild(document.createTextNode(' ' + lectureLabel(l) + (l.pages ? ` (pp. ${l.pages})` : '') + (l.deckId ? '' : ' (not built yet)')));
+    list.appendChild(row);
+  }
+  $('#cx-credit').value = c.bookCredit || '';
+  await courseExportBookState();
+  cxStatus('');
+  $('#cexport-modal').showModal();
+}
+async function courseExportBookState(){
+  const c = courseCur;
+  const row = $('#cx-book-row'), msg = $('#cx-book-msg');
+  if (!c.book){ row.hidden = true; $('#cx-reading').checked = false; $('#cx-reading').disabled = true; return; }
+  row.hidden = false; $('#cx-reading').disabled = false;
+  const ok = await bookPdfStored(c.book);
+  msg.textContent = ok ? `✓ The PDF of “${c.book}” is saved, so each lecture's pages can be cut out of it.`
+    : `To include the readings, attach the PDF of “${c.book}” once (it is kept in this browser for next time).`;
+  $('#cx-attach').hidden = ok;
+  if (!ok) $('#cx-reading').checked = false;
+}
+async function courseAttachBookPdf(file){
+  if (!file) return;
+  const c = courseCur;
+  await loadBooks();
+  const meta = courseBookMeta(c);
+  try {
+    await ensurePdfJs();
+    const doc = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    if (meta && doc.numPages !== meta.pages && !confirm(`That PDF has ${doc.numPages} pages, but “${c.book}” had ${meta.pages} when it was added. Use it anyway?`)) return;
+  } catch (e){ toast('That file could not be read as a PDF'); return; }
+  await IDB.set(bookPdfKey(c.book), file);
+  $('#cx-reading').checked = true;
+  await courseExportBookState();
+}
+function cxStatus(msg, err){
+  const s = $('#cx-status');
+  s.hidden = !msg; s.textContent = msg || ''; s.classList.toggle('err', !!err);
+}
+
+async function runCourseExport(){
+  const c = courseCur;
+  const ids = [...$$('#cx-lectures input:checked')].map(cb => cb.value);
+  if (!ids.length){ cxStatus('Pick at least one built lecture', true); return; }
+  const want = { slides: $('#cx-slides').checked, handout: $('#cx-handout').checked, clean: $('#cx-clean').checked,
+                 reading: $('#cx-reading').checked && !$('#cx-reading').disabled, overview: $('#cx-overview').checked };
+  const asCC = $('#cx-format').value === 'imscc';
+  c.bookCredit = $('#cx-credit').value.trim();
+  putCourse(c);
+  const credit = c.bookCredit;
+  const go = $('#cx-go');
+  go.disabled = true;
+  try {
+    cxStatus('Loading the export tools…');
+    await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
+    let srcDoc = null, meta = null;
+    if (want.reading){
+      await loadScript(PDFLIB_URL);
+      await loadBooks();
+      meta = courseBookMeta(c);
+      const f = await IDB.get(bookPdfKey(c.book));
+      if (meta && f){
+        cxStatus(`Opening “${c.book}”…`);
+        srcDoc = await window.PDFLib.PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
+      }
+    }
+    const zip = new window.JSZip();
+    const modules = [];
+    const problems = [];
+    // a course schedule module first
+    const schedName = 'Course-schedule.html';
+    zip.file('00-Course/' + schedName, courseScheduleHTML(c, credit));
+    modules.push({ title: `${c.title || 'Course'}: schedule`, files: [{ path: '00-Course/' + schedName, title: 'Course schedule' }] });
+
+    const chosen = c.lectures.filter(l => ids.includes(l.id));
+    let k = 0;
+    for (const l of chosen){
+      k++;
+      const tag = `Lecture ${k} of ${chosen.length}, “${l.title}”`;
+      let deck = null;
+      try { deck = await loadDeck(l.deckId); } catch (e){}
+      if (!deck){ problems.push(`“${l.title}”: deck not found`); continue; }
+      const num = String(c.lectures.indexOf(l) + 1).padStart(2, '0');
+      const base = safeName(l.title || deck.title);
+      const dir = `${num}-${base}/`;
+      const files = [];
+      cxStatus(`${tag}: preparing images…`);
+      await ensureEmbedded(deck);
+      if (deckHasMath(deck)) await ensureKatex().catch(() => {});
+      try {
+        const { filled } = await fillDeckAlts(deck, { onProgress: (n, t) => cxStatus(`${tag}: describing images ${n} of ${t}…`) });
+        if (filled){ try { await putDeck(deck); } catch (e){} }
+      } catch (e){}
+      const ex = forExport(deck);
+      if (want.slides){
+        try {
+          zip.file(dir + base + '-slides.pdf', await buildSlidesPDF(ex, { onProgress: (n, t) => cxStatus(`${tag}: slides PDF ${n} of ${t}…`) }));
+          files.push({ name: base + '-slides.pdf', title: `Slides: ${l.title}` });
+        } catch (e){ problems.push(`“${l.title}”: slides PDF failed`); }
+      }
+      if (want.handout){
+        zip.file(dir + base + '-accessible-handout.html', buildHandoutHTML(ex));
+        files.push({ name: base + '-accessible-handout.html', title: `Accessible handout: ${l.title}`, note: '(screen-reader friendly text version of the slides)' });
+      }
+      if (want.clean){
+        try {
+          const clean = cleanDeck(ex);
+          clean.title = (clean.title || l.title) + ' (slides without labels)';
+          zip.file(dir + base + '-slides-without-labels.pdf', await buildSlidesPDF(clean, { onProgress: (n, t) => cxStatus(`${tag}: slides without labels ${n} of ${t}…`) }));
+          files.push({ name: base + '-slides-without-labels.pdf', title: `Slides without labels: ${l.title}`, note: '(for taking your own notes)' });
+        } catch (e){ problems.push(`“${l.title}”: slides without labels failed`); }
+      }
+      const pg = parsePages(l.pages);
+      if (want.reading && srcDoc && pg){
+        try {
+          cxStatus(`${tag}: cutting out pp. ${pg.from}–${pg.to}…`);
+          const name = `${base}-reading-pp${pg.from}-${pg.to}.pdf`;
+          zip.file(dir + name, await excerptPdf(srcDoc, meta, pg.from, pg.to, credit));
+          files.push({ name, title: `Reading: ${c.book}, pp. ${pg.from}–${pg.to}` });
+        } catch (e){ problems.push(`“${l.title}”: reading pages failed`); }
+      } else if (want.reading && !pg) problems.push(`“${l.title}”: no pages set`);
+      if (want.overview){
+        zip.file(dir + base + '-overview.html', moduleOverviewHTML(c, l, files, credit));
+        files.unshift({ name: base + '-overview.html', title: `Overview: ${l.title}` });
+      }
+      modules.push({ title: lectureLabel(l), files: files.map(f => ({ path: dir + f.name, title: f.title })) });
+    }
+    if (asCC) zip.file('imsmanifest.xml', imsccManifest(c, modules));
+    cxStatus('Packing…');
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } },
+      m => cxStatus(`Packing… ${Math.round(m.percent)}%`));
+    const fname = `${safeName(c.title || 'Course')}-${asCC ? 'Canvas-modules.imscc' : 'modules.zip'}`;
+    downloadBlob(fname, blob);
+    cxStatus(`Downloaded ${fname}: ${modules.length - 1} lecture module${modules.length === 2 ? '' : 's'}`
+      + (problems.length ? `. Problems: ${problems.join('; ')}` : '')
+      + (asCC ? '. In Canvas: Settings → Import Course Content → Common Cartridge 1.x Package.' : ''), !!problems.length);
+  } catch (e){
+    cxStatus('Export failed (' + (e.message || 'error') + ')', true);
+  } finally { go.disabled = false; }
+}
+
 /* ================= home screen (decks + folders) ================= */
 
 let homeFolder = 'all';   // 'all' | folder id
@@ -11048,6 +11311,11 @@ function wireUI(){
   $('#course-home').addEventListener('click', () => showScreen('home'));
   $('#btn-course-back').addEventListener('click', () => { save.flush(); openCourseScreen(state.deck && state.deck.course && state.deck.course.id); });
   $('#course-send').addEventListener('click', courseSend);
+  $('#course-export').addEventListener('click', openCourseExport);
+  $('#cx-go').addEventListener('click', runCourseExport);
+  $('#cx-cancel').addEventListener('click', () => $('#cexport-modal').close());
+  $('#cx-attach').addEventListener('click', () => $('#file-cx-book').click());
+  $('#file-cx-book').addEventListener('change', e => { courseAttachBookPdf(e.target.files[0]); e.target.value = ''; });
   $('#course-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); courseSend(); } });
   $('#course-select').addEventListener('change', e => {
     if (e.target.value === '__new'){ courseCur = newCourse(); putCourse(courseCur); renderCourse(); $('#course-title').focus(); return; }
