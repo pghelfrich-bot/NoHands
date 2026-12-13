@@ -48,6 +48,8 @@
     <input id="course-title" type="text" placeholder="Course name, e.g. BIO 432 Wildlife Management">
     <label class="course-field">Textbook <select id="course-book"></select></label>
     <input id="course-meetings" type="text" placeholder="Schedule, e.g. 14 weeks, Mon/Wed/Fri">
+    <button id="course-cai" class="btn ghost small" type="button" title="Plan in a Claude.ai chat instead (covered by your Claude plan): copy the instructions that teach Claude the lecture recipe and formats">📋 Instructions for Claude.ai</button>
+    <button id="course-paste-plan" class="btn ghost small" type="button" title="Paste a semester plan written in a Claude.ai chat">⤵ Paste plan</button>
     <button id="course-export" class="btn primary small" type="button" title="Download the built lectures as Canvas modules: slides, accessible handout, slides without labels and the textbook reading for each">📦 Export for Canvas</button>
     <button id="course-delete" class="btn ghost small danger" type="button" title="Delete this course plan (its decks stay)">🗑</button>
   </div>
@@ -93,6 +95,7 @@ Design: ocean blues, calm
         <button id="btn-outline-file"   class="btn ghost">Upload file</button>
         <button id="btn-outline-sample" class="btn ghost">Load sample</button>
         <button id="btn-plan" class="btn primary" title="Plan a whole lecture from a topic and your objectives: hook, reveal, objectives, roadmap, topics with series slides and class questions, then a quiz and wrap-up that mirror the objectives">🧭 Plan a lecture</button>
+        <button id="btn-outline-cai" class="btn ghost" title="Write outlines in a Claude.ai chat (covered by your Claude plan), then paste them here: building costs no API calls">📋 Instructions for Claude.ai</button>
         <button id="btn-outline-prose"  class="btn ghost" title="Paste prose or notes and draft a LectureFlow outline from it">✨ Draft from prose</button>
         <button id="btn-outline-pdf"    class="btn ghost" title="Pick a reading PDF and convert it straight into a LectureFlow outline (uses your Anthropic API key)">📄 From reading PDF</button>
         <button id="btn-outline-import" class="btn ghost" title="Import an existing slide deck (PDF with selectable text) and restyle it into your outline — dense slides are split automatically (uses your Anthropic API key)">📊 Import a presentation</button>
@@ -591,6 +594,34 @@ Design: free-text notes
 </dialog>
 
 <!-- ===================== PLAN A LECTURE ===================== -->
+<dialog id="cai-modal" class="modal" style="width:min(760px,94vw)">
+  <h2 id="cai-title">Instructions for Claude.ai</h2>
+  <ol id="cai-steps" class="modal-sub cai-steps">
+    <li>On claude.ai, open <b>Projects → Create project</b> (e.g. “LectureFlow: BIO 432”).</li>
+    <li>Paste these instructions into the project's <b>instructions</b>.</li>
+    <li>Add your textbook PDF (or the chapters you need) to the project's <b>files</b>.</li>
+    <li>Chat there: ask for a semester plan, then for each lecture. Paste the results here with <b>⤵ Paste plan</b> and each lecture's <b>⤵ Paste</b>, or on the outline screen. Building here makes no API calls.</li>
+  </ol>
+  <textarea id="cai-text" rows="16" readonly spellcheck="false"></textarea>
+  <div class="modal-actions">
+    <button id="cai-close" class="btn ghost" type="button">Close</button>
+    <button id="cai-download" class="btn ghost" type="button">Download .txt</button>
+    <button id="cai-copy" class="btn primary" type="button">Copy</button>
+  </div>
+</dialog>
+
+<dialog id="paste-modal" class="modal" style="width:min(720px,94vw)">
+  <h2 id="paste-title">Paste from Claude</h2>
+  <p id="paste-sub" class="modal-sub"></p>
+  <textarea id="paste-text" rows="16" spellcheck="false" placeholder="Paste here"></textarea>
+  <label class="check" id="paste-fill-row"><input type="checkbox" id="paste-fill" checked> Then find images automatically (free web search; with an API key each pick is also checked by AI)</label>
+  <div id="paste-status" class="status" hidden></div>
+  <div class="modal-actions">
+    <button id="paste-cancel" class="btn ghost" type="button">Cancel</button>
+    <button id="paste-go" class="btn primary" type="button">Build</button>
+  </div>
+</dialog>
+
 <dialog id="cexport-modal" class="modal" style="width:min(640px,94vw)">
   <h2>Export the course for Canvas</h2>
   <p class="modal-sub">Each lecture becomes one module with the files you choose. Only built lectures can be exported.</p>

@@ -9974,6 +9974,17 @@ function renderCoursePlan(){
       btn.textContent = l.deckId ? 'Open' : 'Build ▸';
       btn.title = l.deckId ? 'Open this lecture\'s deck' : 'Plan and build this lecture from its pages and objectives (you review the plan before anything is built)';
       btn.addEventListener('click', () => l.deckId ? courseOpenDeck(l) : courseBuildLecture(l));
+      if (!l.deckId){
+        btn.textContent = 'Build ▸';
+        btn.title = 'Plan and build this lecture here with your API key (you review the plan before anything is built)';
+        const cp = el('button', 'btn small ghost'); cp.type = 'button'; cp.textContent = '📋 Prompt';
+        cp.title = 'Copy a ready-made request for this lecture to paste into Claude.ai (covered by your Claude plan)';
+        cp.addEventListener('click', () => copyText(lecturePrompt(c, l), 'The request for this lecture'));
+        const ps = el('button', 'btn small ghost'); ps.type = 'button'; ps.textContent = '⤵ Paste';
+        ps.title = 'Paste the outline Claude.ai wrote for this lecture and build it here (no API calls)';
+        ps.addEventListener('click', () => openPasteModal({ kind: 'lecture', lectureId: l.id }));
+        head.appendChild(cp); head.appendChild(ps);
+      }
       head.appendChild(btn);
     } else head.appendChild(Object.assign(el('span', 'cp-kind'), { textContent: l.kind }));
     row.appendChild(head);
@@ -10366,6 +10377,224 @@ async function runCourseExport(){
   } catch (e){
     cxStatus('Export failed (' + (e.message || 'error') + ')', true);
   } finally { go.disabled = false; }
+}
+
+/* ================= Claude.ai hand-off =================
+   Plans and outlines can be written in a Claude.ai chat (covered by the
+   teacher's Claude plan) and pasted here, where building costs no API calls.
+   - claudeAiInstructions(): project instructions teaching Claude.ai the
+     lecture recipe, the outline format, page citations and a course-plan format
+   - a course plan pasted from Claude.ai fills the Course screen
+   - per lecture: copy a ready-made request, paste the outline back to build it */
+
+function claudeAiInstructions(){
+  const recipe = PLAN_SYS
+    .replace('- Output ONLY the outline. No commentary, no code fences.', '')
+    .replace(/If a TEXTBOOK FIGURES list is given, reuse a matching caption's key words in FIGURE so that figure is found\./,
+      'When the textbook has a figure that fits, use its key words in FIGURE so that figure is found.');
+  return `You help me, a university biology teacher, write lectures for LectureFlow, an app that turns a plain-text outline into an image-first slide deck. You write the plans and outlines; I paste them into LectureFlow, which builds the slides and finds the pictures.
+
+HOW TO REPLY
+- A full lecture: reply with the complete LectureFlow outline inside ONE code block (so I can copy it in one click). A sentence or two before the block is fine; nothing after it. When I ask for changes, send the whole outline again, not just the changed part.
+- A semester plan: reply in the COURSE PLAN FORMAT below, inside ONE code block.
+- Anything else (questions, brainstorming): reply normally.
+
+TEXTBOOK
+- If a textbook (or chapter) PDF is in this project's files or this chat, build each lecture ONLY from the pages I name. Every fact, number, name, species, date and mechanism on a slide must come from those pages; if something important is not there, leave it out and tell me before the code block.
+- Use the page numbers PRINTED on the pages (not the PDF's page count). End the NOTES of every content, section, quiz and wrap-up slide with "Source: p. N" or "Source: pp. N–M".
+- Follow the textbook's structure, terminology and species names. Hooks, class questions, demos and analogies may be your own framing, but any fact in them must still come from the pages.
+- Start every lecture outline with these header lines:
+# <lecture title>
+Reading: <textbook title>, pp. <first>–<last>
+(Leave out the Reading line when no textbook pages are involved.)
+
+COURSE PLAN FORMAT (for semester plans):
+COURSE: <course name>
+SCHEDULE: <e.g. 14 weeks, Mon/Wed/Fri>
+COURSE OBJECTIVES: <one line, optional>
+1. Week 1 | Mon | <lecture title> | pp. 45-62
+   Objectives: <objective>; <objective>; <objective>
+   Notes: <what to emphasise, links to the previous/next lecture, good examples from the pages>
+2. Week 1 | Wed | <title> | pp. 63-80
+   Objectives: ...
+3. Week 5 | Fri | Midterm exam | exam
+Each entry is one class meeting, numbered in order. The last field is the textbook pages for a lecture, or the word exam, review or break. 3-5 measurable objectives per lecture. One lecture covers roughly 8-25 textbook pages; split long chapters across lectures. Ask me about weeks, meeting days, exams, breaks and priorities before writing a full plan if I haven't said.
+
+UNLESS I SAY OTHERWISE: include the hook and reveal, an active beat (class question or demo) in every topic, and everyday analogies; aim for about 40 slides.
+
+THE LECTURE RECIPE AND OUTLINE FORMAT:
+${recipe.trim()}
+`;
+}
+
+/* code fences, chatter before the outline, and stray markdown removed */
+function cleanPastedOutline(text){
+  let t = String(text || '').replace(/\r\n?/g, '\n');
+  const fence = t.match(/```[\w-]*\n([\s\S]*?)```/);
+  if (fence) t = fence[1];
+  t = t.replace(/^```.*$/gm, '');
+  const h = t.search(/^#\s+\S/m);
+  if (h > 0) t = t.slice(h);
+  return t.trim();
+}
+/* "Reading: Biology 2e, pp. 45–62" → { book, from, to } when that book is in the library */
+async function outlineReading(text){
+  const m = String(text || '').match(/^\s*reading\s*:\s*(.+?),?\s*pp?\.?\s*(\d+)\s*(?:[-–—]\s*(\d+))?\s*$/im);
+  if (!m) return null;
+  await loadBooks();
+  const name = m[1].trim().toLowerCase();
+  const meta = (bookMeta || []).find(b => b.hasText && (b.book.toLowerCase() === name || b.book.toLowerCase().includes(name) || name.includes(b.book.toLowerCase())));
+  const from = +m[2], to = +(m[3] || m[2]);
+  return { book: meta ? meta.book : m[1].trim(), from, to, inLibrary: !!meta };
+}
+/* a pasted lecture gets the same finish as a planned one: the look, the About-me
+   slide, roadmap recaps, a link to its reading. No API calls. */
+async function buildPastedLecture(text, { courseLink = null, fill = false } = {}){
+  const clean = cleanPastedOutline(text);
+  const deck = parseOutline(clean.replace(/^\s*reading\s*:.*$/gim, ''));
+  if (!deck.slides.length) return null;
+  // written to the lecture recipe (objectives, roadmap, topics): finish it like a planned lecture
+  const planned = deck.slides.some(s => s.type === 'roadmap') && deck.slides.some(s => s.type === 'section')
+    && deck.slides.some(s => /objective/i.test(s.headline || ''));
+  if (planned){
+    deck.frame = true; deck.labelStyle = 'plain'; deck.bottomStyle = 'open'; deck.carryRoots = true;
+    const about = await loadAboutMe();
+    if (about && !deck.slides.some(s => /about me/i.test(s.headline || ''))){
+      const at = deck.slides.findIndex(s => s.type === 'title');
+      deck.slides.splice(at + 1, 0, cloneSlideFresh(about));
+    }
+  }
+  deck.origin = { outline: clean, fp: structureFingerprint(deck), at: Date.now() };
+  const rd = await outlineReading(clean);
+  if (rd && rd.inLibrary) deck.source = { book: rd.book, from: rd.from, to: rd.to };
+  if (courseLink){ pendingCourseLink = courseLink; courseLinkBuiltDeck(deck); }
+  openDeck(deck);
+  if (planned) addRoadmapRecaps();
+  toast(`Built ${state.deck.slides.length} slides${rd && !rd.inLibrary ? ` (add “${rd.book}” in 📚 Textbook figures to link its pages)` : ''}`, 7000);
+  if (fill){
+    openFillFigures();
+    if ($('#fill-modal').open) fillAuto();
+  }
+  return deck;
+}
+
+/* ---- course plan pasted from Claude.ai ---- */
+function parseCoursePlanText(text){
+  let t = String(text || '').replace(/\r\n?/g, '\n');
+  const fence = t.match(/```[\w-]*\n([\s\S]*?)```/);
+  if (fence) t = fence[1];
+  // JSON (the in-app planner's own format) works too
+  const j = t.indexOf('{');
+  if (j >= 0 && /"plan"\s*:/.test(t)){
+    try { const o = JSON.parse(t.slice(j, t.lastIndexOf('}') + 1)); return { course: o.course || {}, plan: o.plan || [] }; } catch (e){}
+  }
+  const course = {}, plan = [];
+  let cur = null;
+  for (const raw of t.split('\n')){
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^course\s+objectives?\s*:\s*(.+)$/i))){ course.objectives = m[1].trim(); continue; }
+    if ((m = line.match(/^course\s*:\s*(.+)$/i))){ course.title = m[1].trim(); continue; }
+    if ((m = line.match(/^schedule\s*:\s*(.+)$/i))){ course.meetings = m[1].trim(); continue; }
+    if ((m = line.match(/^(?:\d+)[.)]\s*(.+\|.+)$/))){
+      const parts = m[1].split('|').map(x => x.trim());
+      const e = { kind: 'lecture', objectives: [] };
+      const rest = [];
+      for (const p of parts){
+        let w;
+        if ((w = p.match(/^week\s*(\d+)$/i))) e.week = +w[1];
+        else if (/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?$/i.test(p)) e.day = p.slice(0, 3).replace(/^./, c => c.toUpperCase());
+        else if ((w = p.match(/^pp?\.?\s*(\d+\s*(?:[-–—]\s*\d+)?)$/i))) e.pages = w[1].replace(/\s+/g, '').replace(/[–—]/g, '-');
+        else if (/^(exam|review|break|lecture)$/i.test(p)) e.kind = p.toLowerCase();
+        else rest.push(p);
+      }
+      e.title = rest.join(' · ') || (e.kind === 'lecture' ? 'Lecture' : e.kind);
+      if (e.kind === 'lecture' && /\b(midterm|final|exam)\b/i.test(e.title) && !e.pages) e.kind = 'exam';
+      plan.push(cur = e);
+      continue;
+    }
+    if (cur && (m = line.match(/^objectives?\s*:\s*(.+)$/i))){ cur.objectives = m[1].split(/\s*;\s*/).map(x => x.replace(/^#?\d+[.)]\s*/, '').trim()).filter(Boolean); continue; }
+    if (cur && (m = line.match(/^notes?\s*:\s*(.+)$/i))){ cur.notes = m[1].trim(); continue; }
+    if (cur && cur.notes !== undefined) cur.notes += ' ' + line;
+  }
+  return { course, plan };
+}
+
+/* the request to paste into Claude.ai for one lecture */
+function lecturePrompt(c, l){
+  const i = c.lectures.indexOf(l);
+  const prev = c.lectures.slice(0, i).reverse().find(x => x.kind === 'lecture');
+  const next = c.lectures.slice(i + 1).find(x => x.kind === 'lecture');
+  const pg = parsePages(l.pages);
+  return [
+    `Write the complete LectureFlow outline for lecture ${i + 1}${c.title ? ' of ' + c.title : ''}: “${l.title}”${l.week ? ` (Week ${l.week}${l.day ? ', ' + l.day : ''})` : ''}.`,
+    pg ? `Build it only from ${c.book || 'the textbook'}, pp. ${pg.from}–${pg.to}, and start with the lines “# ${l.title}” and “Reading: ${c.book || 'textbook'}, pp. ${pg.from}–${pg.to}”.` : `Start with the line “# ${l.title}”.`,
+    l.objectives && l.objectives.length ? 'Lecture objectives (use exactly these, in this order):\n' + l.objectives.map((o, k) => `#${k + 1}. ${o}`).join('\n') : 'Propose 4 measurable lecture objectives.',
+    c.objectives ? 'Course objectives: ' + c.objectives : '',
+    l.notes ? 'Emphasis: ' + l.notes : '',
+    prev ? `The previous lecture was “${prev.title}”; connect back to it briefly.` : 'This is the first lecture of the course.',
+    next ? `The next lecture is “${next.title}”; end with a hook toward it.` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+async function copyText(text, what){
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied: paste it into Claude`, 5000); return true; }
+  catch (e){
+    showCaiText(what, text);   // clipboard blocked: show it to copy by hand
+    return false;
+  }
+}
+
+/* ---- dialogs ---- */
+function showCaiText(title, text, steps){
+  $('#cai-title').textContent = title;
+  $('#cai-steps').hidden = !steps;
+  $('#cai-text').value = text;
+  $('#cai-modal').showModal();
+  $('#cai-text').select();
+}
+function openClaudeAiInstructions(){
+  showCaiText('Instructions for Claude.ai', claudeAiInstructions(), true);
+}
+let pasteMode = null;    // { kind: 'plan' } | { kind: 'lecture', lectureId }
+function openPasteModal(mode){
+  pasteMode = mode;
+  const c = courseCur;
+  const l = mode.kind === 'lecture' ? c.lectures.find(x => x.id === mode.lectureId) : null;
+  $('#paste-title').textContent = l ? `Paste the outline for “${l.title}”` : 'Paste a course plan from Claude';
+  $('#paste-sub').textContent = l
+    ? 'Paste Claude\'s whole reply (or just the outline). It is built here with no API calls: the lecture look, your About-me slide and the recap slides are added, and the deck is linked to this lecture.'
+    : 'Paste Claude\'s whole reply (or just the plan). It replaces the plan on the right; lectures you have already built stay linked when their titles match.';
+  $('#paste-fill-row').hidden = !l;
+  $('#paste-text').value = '';
+  $('#paste-status').hidden = true;
+  $('#paste-modal').showModal();
+  $('#paste-text').focus();
+}
+async function runPaste(){
+  const text = $('#paste-text').value;
+  const st = $('#paste-status');
+  const say = (m, err) => { st.hidden = false; st.textContent = m; st.classList.toggle('err', !!err); };
+  if (!text.trim()){ say('Paste something first', true); return; }
+  const c = courseCur;
+  if (pasteMode.kind === 'plan'){
+    const res = parseCoursePlanText(text);
+    if (!res.plan.length){ say('No plan entries found. Each entry should look like “1. Week 1 | Mon | Title | pp. 45-62”.', true); return; }
+    const n = res.plan.length;
+    courseApply(c, res);
+    c.chat.push({ role: 'claude', text: `(Plan pasted from Claude.ai: ${n} entries.)` });
+    putCourse(c);
+    $('#paste-modal').close();
+    renderCourse();
+    toast(`Plan updated: ${n} entries`);
+    return;
+  }
+  const l = c.lectures.find(x => x.id === pasteMode.lectureId);
+  if (!l){ say('That lecture is no longer in the plan', true); return; }
+  const deck = await buildPastedLecture(text, { courseLink: { courseId: c.id, lectureId: l.id }, fill: $('#paste-fill').checked });
+  if (!deck){ say('No slides found. Paste the outline Claude wrote (it starts with “# Title”).', true); return; }
+  $('#paste-modal').close();
 }
 
 /* ================= home screen (decks + folders) ================= */
@@ -10911,12 +11140,8 @@ function wireUI(){
   $('#btn-outline-build').addEventListener('click', () => {
     const text = $('#outline-text').value;
     if (!text.trim()){ toast('Paste an outline first (or “Load sample”)'); return; }
-    const deck = parseOutline(text);
-    if (!deck.slides.length){ toast('No slides found — check the format guide on the right'); return; }
-    // snapshot the as-generated structure so we can later learn from how it's edited
-    deck.origin = { outline: text, fp: structureFingerprint(deck), at: Date.now() };
-    openDeck(deck);
-    toast(`Parsed ${deck.slides.length} slides — drop in images from the panel on the right`);
+    // pasted from a Claude.ai chat or typed: code fences, chatter and the Reading line are handled
+    buildPastedLecture(text).then(d => { if (!d) toast('No slides found — check the format guide on the right'); });
   });
 
   // draft from prose
@@ -11312,6 +11537,14 @@ function wireUI(){
   $('#btn-course-back').addEventListener('click', () => { save.flush(); openCourseScreen(state.deck && state.deck.course && state.deck.course.id); });
   $('#course-send').addEventListener('click', courseSend);
   $('#course-export').addEventListener('click', openCourseExport);
+  $('#course-cai').addEventListener('click', openClaudeAiInstructions);
+  $('#btn-outline-cai').addEventListener('click', openClaudeAiInstructions);
+  $('#course-paste-plan').addEventListener('click', () => openPasteModal({ kind: 'plan' }));
+  $('#paste-go').addEventListener('click', runPaste);
+  $('#paste-cancel').addEventListener('click', () => $('#paste-modal').close());
+  $('#cai-close').addEventListener('click', () => $('#cai-modal').close());
+  $('#cai-copy').addEventListener('click', () => copyText($('#cai-text').value, $('#cai-title').textContent));
+  $('#cai-download').addEventListener('click', () => downloadBlob('LectureFlow instructions for Claude.txt', new Blob([$('#cai-text').value], { type: 'text/plain' })));
   $('#cx-go').addEventListener('click', runCourseExport);
   $('#cx-cancel').addEventListener('click', () => $('#cexport-modal').close());
   $('#cx-attach').addEventListener('click', () => $('#file-cx-book').click());

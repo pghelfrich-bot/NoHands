@@ -660,3 +660,8 @@ dialog.modal:not([open]){display:none}
 .cx-h{font-size:13px;margin:14px 0 4px;color:var(--ink-dim);text-transform:uppercase;letter-spacing:.6px}
 .cx-book-row{display:flex;align-items:center;gap:10px;margin:4px 0 10px 24px;font-size:13px}
 #cexport-modal .field input,#cexport-modal .field select{width:100%}
+
+/* Claude.ai hand-off */
+#cai-text,#paste-text{display:block;width:100%;box-sizing:border-box;background:#0c1117;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;margin:8px 0}
+.cai-steps{padding-left:20px;line-height:1.55}
+.cp-head .btn.ghost.small{padding:3px 7px;font-size:12px}
