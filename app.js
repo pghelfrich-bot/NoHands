@@ -976,7 +976,7 @@ function libraryPayload(){
   try { taste = JSON.parse(localStorage.getItem(LS.taste) || 'null'); } catch (e){}
   // deliberately no API keys: backup files may be synced/shared
   return JSON.stringify({ app: 'LectureFlow', version: 1, savedAt: Date.now(),
-    index: deckIndex(), folders: folders(), templates, taste }, null, 1);
+    index: deckIndex(), folders: folders(), templates, taste, courses: loadCourses() }, null, 1);
 }
 async function backupWriteDeckId(id){
   const raw = await IDB.get(LS.deck(id));
@@ -1138,6 +1138,17 @@ async function restoreFromFiles(files){
     const seen = new Set(tpl.map(t => JSON.stringify(t)));
     for (const t of library.templates || []) if (!seen.has(JSON.stringify(t))) tpl.push(t);
     saveTemplates(tpl);
+    // course plans: keep whichever copy of each was changed last
+    if (Array.isArray(library.courses)){
+      const mine = loadCourses();
+      for (const c of library.courses){
+        if (!c || !c.id) continue;
+        const at = mine.findIndex(x => x.id === c.id);
+        if (at < 0) mine.push(c);
+        else if ((c.updatedAt || 0) > (mine[at].updatedAt || 0)) mine[at] = c;
+      }
+      saveCourses(mine);
+    }
   }
   return { added, updated, kept, found: decks.length };
 }
@@ -2395,6 +2406,7 @@ function planStatus(msg, err){
   s.classList.toggle('err', !!err);
 }
 async function openPlanModal(){
+  pendingCourseLink = null;
   if (settings.planPresenter) $('#plan-presenter').value = settings.planPresenter;
   if (settings.planCourse) $('#plan-course').value = settings.planCourse;
   const about = await loadAboutMe();
@@ -2634,6 +2646,7 @@ async function planBuildFromPreview(){
   }
   deck.origin = { outline, fp: structureFingerprint(deck), at: Date.now() };
   if (c.src) deck.source = { book: c.src.book, from: c.src.from, to: c.src.to };
+  courseLinkBuiltDeck(deck);                // built from a course plan: link the two
   const align = planAlignment(deck);
   $('#planprev-modal').close();
   planCtx = null;
@@ -7479,6 +7492,21 @@ async function askVerify(deck, ids, src){
   return { checked: list.length, flagged };
 }
 
+/* a lecture built from a course plan: where it sits in the course */
+function askCourseContext(deck){
+  const link = deck.course;
+  const c = link && typeof getCourse === 'function' ? getCourse(link.id) : null;
+  if (!c) return '';
+  const i = c.lectures.findIndex(l => l.id === link.lecture);
+  if (i < 0) return '';
+  const l = c.lectures[i];
+  const prev = c.lectures.slice(0, i).reverse().find(x => x.kind === 'lecture');
+  const next = c.lectures.slice(i + 1).find(x => x.kind === 'lecture');
+  return [`THIS LECTURE IN THE COURSE “${c.title || 'Untitled course'}”: #${i + 1} “${l.title}”${l.pages ? ', textbook pp. ' + l.pages : ''}.`,
+    l.objectives.length ? 'Its objectives: ' + l.objectives.join(' | ') : '',
+    prev ? `Previous lecture: “${prev.title}”.` : '', next ? `Next lecture: “${next.title}”.` : ''].filter(Boolean).join('\n');
+}
+
 function askStatus(msg, { err = false, undo = false, busy = false } = {}){
   const box = $('#ask-status');
   box.hidden = !msg;
@@ -7508,6 +7536,7 @@ async function askClaude(){
     askHistory.length ? 'YOUR LAST EXCHANGES WITH THE TEACHER (oldest first):\n' + askHistory.map(h => `Teacher: ${h.ask}\nYou: ${h.reply}`).join('\n') : '',
     taste && taste.profile ? "THE TEACHER'S USUAL STYLE (match it when you write slides):\n" + taste.profile : '',
     src ? `TEXTBOOK PAGES (${src.label}):\n${src.text}` : '',
+    askCourseContext(deck),
     'THE DECK:\n' + askDeckText(deck, state.cur),
     `THE TEACHER IS LOOKING AT SLIDE ${state.cur + 1}.`,
     'INSTRUCTION: ' + ask,
@@ -9692,7 +9721,9 @@ function showScreen(which){
   $('#screen-home').hidden = which !== 'home';
   $('#screen-outline').hidden = which !== 'outline';
   $('#screen-editor').hidden = which !== 'editor';
+  $('#screen-course').hidden = which !== 'course';
   document.body.dataset.screen = which;
+  updateCourseBackBtn();
   // editor-only topbar controls
   const editorOnly = ['#deck-title', '#btn-undo', '#btn-redo', '#btn-outline', '#btn-present'];
   editorOnly.forEach(s => { const n = $(s); if (n) n.style.display = which === 'editor' ? '' : 'none'; });
@@ -9705,6 +9736,373 @@ function showScreen(which){
     save.flush();
     renderHome();
   }
+}
+
+/* ================= 🗓 Course planner =================
+   Chat with Claude to plan a semester from the course textbook: it sees the
+   book's chapters and the pages relevant to each message, and keeps a plan of
+   lectures (week, day, title, textbook pages, objectives, notes). Each lecture
+   then builds with one click through the normal lecture planner, grounded in
+   its pages, and the deck stays linked to the course. */
+
+const LS_COURSES = 'lectureflow.courses';
+let courseCur = null, courseBusy = false, pendingCourseLink = null;
+
+function loadCourses(){ try { return JSON.parse(localStorage.getItem(LS_COURSES) || '[]'); } catch (e){ return []; } }
+function saveCourses(list){ localStorage.setItem(LS_COURSES, JSON.stringify(list)); }
+function getCourse(id){ return loadCourses().find(c => c.id === id) || null; }
+function putCourse(c){
+  c.updatedAt = Date.now();
+  if (c.chat.length > 80) c.chat = c.chat.slice(-80);
+  const list = loadCourses().filter(x => x.id !== c.id);
+  list.unshift(c);
+  saveCourses(list);
+  if (typeof backupDir !== 'undefined' && backupDir) { try { backupFlushLibrary(); } catch (e){} }
+}
+function newCourse(){
+  return { id: uid(), title: '', book: '', meetings: '', objectives: '', lectures: [], chat: [], createdAt: Date.now(), updatedAt: Date.now() };
+}
+/* "45-62", "pp. 45–62", "45" → { from, to } */
+function parsePages(s){
+  const m = String(s || '').match(/(\d+)\s*(?:[-–—]|to)\s*(\d+)/) || String(s || '').match(/(\d+)/);
+  if (!m) return null;
+  const from = +m[1], to = +(m[2] || m[1]);
+  return to >= from ? { from, to } : null;
+}
+
+const COURSE_SYS = `You help a university biology teacher plan a semester course in LectureFlow, an app that builds image-first lecture decks. You chat with the teacher and keep the COURSE PLAN up to date: a list of class meetings, each with its textbook pages and learning objectives. Later, each lecture is built into a full slide deck from exactly its textbook pages, so the pages and objectives you choose matter.
+
+You receive: the course details, the textbook's chapter list with page numbers (printed page numbers, as in the book), the current plan, the recent conversation, and sometimes TEXTBOOK PAGES relevant to the teacher's message.
+
+Good plans:
+- Follow the teacher's schedule (weeks, meeting days, holidays, exams) and their priorities. Ask about anything important you don't know (how many weeks, which days, which chapters, exams) before producing a full plan; a short question is better than a wrong plan.
+- One lecture covers roughly 8-25 textbook pages; split long chapters across lectures and say which pages each covers. Never give a page range outside the book.
+- 3-5 objectives per lecture, each measurable ("Explain…", "Compare…", "Calculate…"), drawn from those pages.
+- Notes say what to emphasise, links to the previous/next lecture, and good examples or case studies from the pages.
+- Exams, reviews and no-class days are entries too (kind "exam", "review" or "break"), without pages.
+
+Reply with ONLY a JSON object, no code fences:
+{"reply": "<what you say to the teacher: answer, questions, or a short summary of what you changed>",
+ "course": {"title": "...", "meetings": "...", "objectives": "..."},
+ "plan": [ {"week": 1, "day": "Mon", "kind": "lecture", "title": "...", "pages": "45-62", "objectives": ["...", "..."], "notes": "..."} ],
+ "edits": [ {"n": 3, "title": "...", "pages": "...", "objectives": [...], "notes": "...", "week": 2, "day": "Wed", "kind": "lecture"} ],
+ "delete": [5, 6]}
+All keys except "reply" are optional:
+- "course": only the fields that change ("meetings" is the schedule in words, e.g. "14 weeks, Mon/Wed/Fri"; "objectives" are the course-level objectives).
+- "plan": the COMPLETE new plan, in order. Use it to create the plan or restructure it.
+- "edits": small changes to entries by their number in the current plan (only the fields that change).
+- "delete": numbers of entries to remove.
+Use "plan" OR "edits"/"delete" in one reply, not both. Keep "reply" conversational and brief; the plan itself is shown next to the chat, so don't repeat it in the reply.`;
+
+function courseBookMeta(c){ return (bookMeta || []).find(b => b.book === c.book) || null; }
+
+async function courseBookOutline(c){
+  await loadBooks();
+  const meta = courseBookMeta(c);
+  if (!meta) return '';
+  const first = printedPage(meta, 1), last = printedPage(meta, meta.pages);
+  const lines = [`TEXTBOOK: ${meta.book} (pages ${first}–${last})`];
+  if ((meta.chapters || []).length){
+    lines.push('CHAPTERS:');
+    meta.chapters.forEach(ch => lines.push(`- ${ch.title}: pp. ${printedPage(meta, ch.start)}–${printedPage(meta, ch.end)}`));
+  } else {
+    // no chapters detected: show how each stretch of pages starts, so Claude can still find its way
+    const texts = await bookText(meta.book);
+    if (texts){
+      lines.push('NO CHAPTER LIST WAS DETECTED. HOW EVERY 10TH PAGE STARTS:');
+      for (let p = 1; p <= texts.length; p += 10){
+        const t = (texts[p - 1] || '').replace(/\s+/g, ' ').trim().slice(0, 110);
+        if (t) lines.push(`- p. ${printedPage(meta, p)}: ${t}`);
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
+function coursePlanText(c){
+  if (!c.lectures.length) return 'CURRENT PLAN: (empty)';
+  return 'CURRENT PLAN:\n' + c.lectures.map((l, i) =>
+    `${i + 1}. Week ${l.week || '?'} ${l.day || ''} · ${l.kind || 'lecture'} · ${l.title}${l.pages ? ' · pp. ' + l.pages : ''}${l.deckId ? ' · (deck built)' : ''}`
+    + (l.objectives && l.objectives.length ? '\n   Objectives: ' + l.objectives.join(' | ') : '')
+    + (l.notes ? '\n   Notes: ' + l.notes : '')).join('\n');
+}
+
+function courseNormLecture(x, old){
+  const l = old ? { ...old } : { id: uid(), deckId: null };
+  if (x.week !== undefined) l.week = +x.week || l.week || null;
+  if (x.day !== undefined) l.day = String(x.day || '').trim();
+  if (x.kind !== undefined) l.kind = ['lecture', 'exam', 'review', 'break'].includes(x.kind) ? x.kind : 'lecture';
+  if (x.title !== undefined) l.title = deEmDash(String(x.title || '').trim());
+  if (x.pages !== undefined) l.pages = String(x.pages || '').replace(/^pp?\.\s*/i, '').trim();
+  if (Array.isArray(x.objectives)) l.objectives = x.objectives.map(o => deEmDash(String(o).trim())).filter(Boolean);
+  if (x.notes !== undefined) l.notes = deEmDash(String(x.notes || '').trim());
+  if (!l.kind) l.kind = 'lecture';
+  if (!l.objectives) l.objectives = [];
+  return l;
+}
+
+function courseApply(c, res){
+  if (res.course && typeof res.course === 'object'){
+    for (const k of ['title', 'meetings', 'objectives']) if (typeof res.course[k] === 'string') c[k] = res.course[k].trim();
+  }
+  let changed = false;
+  if (Array.isArray(res.plan) && res.plan.length){
+    // keep built decks attached to the lectures they belong to (matched by title, then position)
+    const old = c.lectures.slice();
+    const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    c.lectures = res.plan.map((x, i) => {
+      const prev = old.find(o => o.deckId && norm(o.title) === norm(x.title));
+      const l = courseNormLecture(x, null);
+      if (prev){ l.id = prev.id; l.deckId = prev.deckId; old.splice(old.indexOf(prev), 1); }
+      return l;
+    });
+    // a built deck whose lecture vanished stays reachable: keep it at the end, marked
+    for (const o of old) if (o.deckId) c.lectures.push({ ...o, notes: (o.notes ? o.notes + ' ' : '') + '(no longer in the plan)' });
+    changed = true;
+  } else {
+    for (const e of Array.isArray(res.edits) ? res.edits : []){
+      const l = c.lectures[(e.n | 0) - 1];
+      if (l){ c.lectures[(e.n | 0) - 1] = courseNormLecture(e, l); changed = true; }
+    }
+    const del = new Set((Array.isArray(res.delete) ? res.delete : []).map(n => n | 0));
+    if (del.size){ c.lectures = c.lectures.filter((l, i) => !del.has(i + 1)); changed = true; }
+  }
+  // keep the plan in calendar order (stable, so same-day entries keep their order)
+  const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const dayIx = d => { const k = DAYS.indexOf(String(d || '').toLowerCase().slice(0, 3)); return k < 0 ? 9 : k; };
+  c.lectures = c.lectures.map((l, i) => ({ l, i }))
+    .sort((a, b) => ((a.l.week || 999) - (b.l.week || 999)) || (dayIx(a.l.day) - dayIx(b.l.day)) || (a.i - b.i))
+    .map(x => x.l);
+  return changed;
+}
+
+/* ---- screen ---- */
+async function openCourseScreen(id){
+  const list = loadCourses();
+  courseCur = (id && list.find(c => c.id === id)) || list[0] || null;
+  if (!courseCur){ courseCur = newCourse(); putCourse(courseCur); }
+  showScreen('course');
+  await loadBooks();
+  renderCourse();
+}
+function renderCourseSelect(){
+  const sel = $('#course-select');
+  sel.innerHTML = '';
+  for (const c of loadCourses()) sel.appendChild(new Option(c.title || 'Untitled course', c.id));
+  sel.appendChild(new Option('＋ New course', '__new'));
+  sel.value = courseCur.id;
+}
+function renderCourseBooks(){
+  const sel = $('#course-book');
+  sel.innerHTML = '';
+  sel.appendChild(new Option('No textbook (general knowledge)', ''));
+  for (const b of bookMeta || []) if (b.hasText) sel.appendChild(new Option(b.book, b.book));
+  sel.appendChild(new Option('＋ Add a textbook PDF…', '__add'));
+  sel.value = courseCur.book && (bookMeta || []).some(b => b.book === courseCur.book) ? courseCur.book : '';
+}
+function renderCourse(){
+  const c = courseCur;
+  renderCourseSelect();
+  renderCourseBooks();
+  $('#course-title').value = c.title || '';
+  $('#course-meetings').value = c.meetings || '';
+  $('#course-objectives').value = c.objectives || '';
+  renderCourseChat();
+  renderCoursePlan();
+}
+function renderCourseChat(){
+  const box = $('#course-chat');
+  box.innerHTML = '';
+  const c = courseCur;
+  if (!c.chat.length){
+    const hello = el('div', 'cc-msg cc-claude');
+    hello.textContent = (c.book
+      ? `I can see “${c.book}”. `
+      : 'Pick your textbook above first (or add the PDF), so every lecture is built from its pages. ')
+      + 'Tell me about the course: how many weeks, which days you meet, which chapters to cover, exams and breaks, and what matters most to you. I\'ll draft the semester plan on the right, and we can reshape it together before you build each lecture.';
+    box.appendChild(hello);
+    const chips = el('div', 'cc-chips');
+    for (const t of ['14 weeks, Mon/Wed/Fri, 2 midterms and a final. Cover the whole book, one chapter per week.',
+                     'Suggest a plan, then ask me what to change.',
+                     'Which chapters are the most important for an upper-level class?']){
+      const b = el('button', 'cc-chip'); b.type = 'button'; b.textContent = t;
+      b.addEventListener('click', () => { $('#course-input').value = t; $('#course-input').focus(); });
+      chips.appendChild(b);
+    }
+    box.appendChild(chips);
+  }
+  for (const m of c.chat){
+    const d = el('div', 'cc-msg ' + (m.role === 'user' ? 'cc-user' : 'cc-claude') + (m.err ? ' cc-err' : ''));
+    d.textContent = m.text;
+    box.appendChild(d);
+  }
+  if (courseBusy){ const d = el('div', 'cc-msg cc-claude cc-busy'); d.textContent = 'Claude is thinking…'; box.appendChild(d); }
+  box.scrollTop = box.scrollHeight;
+}
+function renderCoursePlan(){
+  const c = courseCur;
+  const wrap = $('#course-plan');
+  wrap.innerHTML = '';
+  const n = c.lectures.filter(l => l.kind === 'lecture').length, built = c.lectures.filter(l => l.deckId).length;
+  $('#course-plan-sum').textContent = c.lectures.length ? `${n} lecture${n === 1 ? '' : 's'} · ${built} built` : '';
+  if (!c.lectures.length){
+    wrap.appendChild(Object.assign(el('p', 'muted cp-empty'), { textContent: 'The plan appears here as you and Claude work it out.' }));
+    return;
+  }
+  let week = null;
+  c.lectures.forEach((l, i) => {
+    if (l.week !== week){
+      week = l.week;
+      wrap.appendChild(Object.assign(el('h3', 'cp-week'), { textContent: week ? `Week ${week}` : 'Unscheduled' }));
+    }
+    const row = el('div', 'cp-row cp-' + (l.kind || 'lecture') + (l.deckId ? ' cp-built' : ''));
+    const head = el('div', 'cp-head');
+    head.appendChild(Object.assign(el('span', 'cp-num'), { textContent: `${i + 1}` }));
+    head.appendChild(Object.assign(el('span', 'cp-day'), { textContent: l.day || '' }));
+    const title = Object.assign(el('input', 'cp-title'), { value: l.title || '', title: 'Lecture title' });
+    title.addEventListener('change', () => { l.title = title.value.trim(); putCourse(c); });
+    head.appendChild(title);
+    if (l.kind === 'lecture'){
+      const pages = Object.assign(el('input', 'cp-pages'), { value: l.pages || '', placeholder: 'pages', title: 'Textbook pages, e.g. 45-62' });
+      pages.addEventListener('change', () => { l.pages = pages.value.replace(/^pp?\.\s*/i, '').trim(); putCourse(c); });
+      head.appendChild(Object.assign(el('span', 'cp-pp'), { textContent: 'pp.' }));
+      head.appendChild(pages);
+      const btn = el('button', 'btn small ' + (l.deckId ? '' : 'primary'));
+      btn.type = 'button';
+      btn.textContent = l.deckId ? 'Open' : 'Build ▸';
+      btn.title = l.deckId ? 'Open this lecture\'s deck' : 'Plan and build this lecture from its pages and objectives (you review the plan before anything is built)';
+      btn.addEventListener('click', () => l.deckId ? courseOpenDeck(l) : courseBuildLecture(l));
+      head.appendChild(btn);
+    } else head.appendChild(Object.assign(el('span', 'cp-kind'), { textContent: l.kind }));
+    row.appendChild(head);
+    if (l.objectives && l.objectives.length){
+      const ul = el('ul', 'cp-obj');
+      l.objectives.forEach(o => ul.appendChild(Object.assign(el('li'), { textContent: o })));
+      row.appendChild(ul);
+    }
+    if (l.notes) row.appendChild(Object.assign(el('p', 'cp-notes'), { textContent: l.notes }));
+    wrap.appendChild(row);
+  });
+}
+
+async function courseSend(){
+  const input = $('#course-input');
+  const text = input.value.trim();
+  if (!text || courseBusy) return;
+  if (!settings.anthropicKey){ toast('Add your Anthropic API key in Settings (⚙) to plan with Claude'); return; }
+  const c = courseCur;
+  c.chat.push({ role: 'user', text });
+  input.value = '';
+  courseBusy = true;
+  $('#course-send').disabled = true;
+  renderCourseChat();
+  try {
+    const outline = await courseBookOutline(c);
+    // the pages that best match this message (and the lecture it names, if any)
+    let src = null;
+    const meta = courseBookMeta(c);
+    if (meta){
+      const named = [...text.matchAll(/\b(?:lecture|class|#)\s*(\d+)/gi)].map(m => c.lectures[+m[1] - 1]).filter(Boolean);
+      const words = [text, ...named.map(l => l.title + ' ' + (l.objectives || []).join(' '))].join(' ');
+      src = await askSource({ source: { book: meta.book, from: printedPage(meta, 1), to: printedPage(meta, meta.pages) } }, words, []);
+    }
+    const hist = c.chat.slice(-17, -1).map(m => `${m.role === 'user' ? 'Teacher' : 'You'}: ${m.text}`).join('\n');
+    const user = [
+      `COURSE: ${c.title || '(untitled)'}${c.meetings ? '\nSCHEDULE: ' + c.meetings : ''}${c.objectives ? '\nCOURSE OBJECTIVES: ' + c.objectives : ''}`,
+      outline || 'TEXTBOOK: none chosen yet (plan from general knowledge, and suggest the teacher pick one).',
+      coursePlanText(c),
+      src ? `TEXTBOOK PAGES (${src.label}):\n${src.text}` : '',
+      hist ? 'CONVERSATION SO FAR:\n' + hist : '',
+      'TEACHER: ' + text,
+    ].filter(Boolean).join('\n\n');
+    const raw = await anthropicMessage({ system: COURSE_SYS, user, maxTokens: 12000 });
+    let res;
+    try {
+      const t = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      res = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
+    } catch (e){ res = { reply: raw.trim() }; }   // plain-text answer: show it as is
+    if (courseCur !== c){ return; }
+    const changed = courseApply(c, res);
+    c.chat.push({ role: 'claude', text: String(res.reply || (changed ? 'Updated the plan.' : '')).trim() || 'Done.' });
+  } catch (e){
+    c.chat.push({ role: 'claude', text: 'Something went wrong (' + (e.message || 'error') + '). Try again.', err: true });
+  } finally {
+    courseBusy = false;
+    $('#course-send').disabled = false;
+    putCourse(c);
+    if (courseCur === c){ renderCourse(); input.focus(); }
+  }
+}
+
+/* ---- building a lecture: the normal planner, pre-filled and started ---- */
+async function courseBuildLecture(l){
+  const c = courseCur;
+  if (!settings.anthropicKey){ toast('Add your Anthropic API key in Settings (⚙) first'); return; }
+  const i = c.lectures.indexOf(l);
+  const prev = c.lectures.slice(0, i).reverse().find(x => x.kind === 'lecture');
+  const next = c.lectures.slice(i + 1).find(x => x.kind === 'lecture');
+  await openPlanModal();
+  pendingCourseLink = { courseId: c.id, lectureId: l.id };
+  $('#plan-topic').value = l.title || '';
+  if (c.title) $('#plan-course').value = c.title;
+  $('#plan-objectives').value = (l.objectives || []).join('\n');
+  if ((l.objectives || []).length) $('#plan-n').value = String(clamp(l.objectives.length, 3, 5));
+  $('#plan-course-obj').value = c.objectives || '';
+  $('#plan-source').value = [
+    l.notes ? 'Emphasis: ' + l.notes : '',
+    prev ? `The previous lecture was “${prev.title}”. Connect back to it briefly.` : 'This is the first lecture of the course.',
+    next ? `The next lecture is “${next.title}”; end with a hook toward it.` : '',
+  ].filter(Boolean).join('\n');
+  const meta = courseBookMeta(c);
+  const pg = parsePages(l.pages);
+  if (meta && pg){
+    $('#plan-book').value = meta.book;
+    await onPlanBookChange();
+    $('#plan-chapter').value = 'all';
+    $('#plan-from').value = pg.from;
+    $('#plan-to').value = pg.to;
+    updatePlanGroundNote();
+  } else {
+    $('#plan-book').value = '';
+    await onPlanBookChange();
+  }
+  planLecture();
+}
+function courseLinkBuiltDeck(deck){
+  const link = pendingCourseLink;
+  pendingCourseLink = null;
+  if (!link) return;
+  const c = getCourse(link.courseId);
+  const l = c && c.lectures.find(x => x.id === link.lectureId);
+  if (!l) return;
+  l.deckId = deck.id;
+  deck.course = { id: c.id, lecture: l.id };
+  putCourse(c);
+  if (courseCur && courseCur.id === c.id) courseCur = c;
+  updateCourseBackBtn();
+}
+async function courseOpenDeck(l){
+  const d = await loadDeck(l.deckId);
+  if (!d){
+    if (confirm('That deck is no longer in this browser. Build this lecture again?')){ l.deckId = null; putCourse(courseCur); courseBuildLecture(l); }
+    return;
+  }
+  openDeck(d);
+}
+function updateCourseBackBtn(){
+  const b = $('#btn-course-back');
+  if (!b) return;
+  const link = state.deck && state.deck.course;
+  const c = link && getCourse(link.id);
+  b.hidden = !c || $('#screen-editor').hidden;
+  if (c){
+    const i = c.lectures.findIndex(l => l.id === link.lecture);
+    b.textContent = `🗓 ${c.title || 'Course'}${i >= 0 ? ' · #' + (i + 1) : ''}`;
+    b.title = 'Back to the course plan';
+  }
+}
+function backupFlushLibrary(){
+  if (typeof backupReady === 'function' && backupReady()) backupWriteFile(BK_LIBRARY_FILE, libraryPayload()).catch(() => {});
 }
 
 /* ================= home screen (decks + folders) ================= */
@@ -10128,6 +10526,7 @@ function openDeck(deck){
   $('#deck-title').value = deck.title || '';
   showScreen('editor');
   updateSaveBtn();
+  updateCourseBackBtn();
   renderRail();
   selectSlide(0);
   showBgCurrent();
@@ -10645,6 +11044,35 @@ function wireUI(){
   // lecture planner + series + About-me
   $('#btn-plan').addEventListener('click', openPlanModal);
   $('#btn-home-plan').addEventListener('click', openPlanModal);
+  $('#btn-home-course').addEventListener('click', () => openCourseScreen());
+  $('#course-home').addEventListener('click', () => showScreen('home'));
+  $('#btn-course-back').addEventListener('click', () => { save.flush(); openCourseScreen(state.deck && state.deck.course && state.deck.course.id); });
+  $('#course-send').addEventListener('click', courseSend);
+  $('#course-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); courseSend(); } });
+  $('#course-select').addEventListener('change', e => {
+    if (e.target.value === '__new'){ courseCur = newCourse(); putCourse(courseCur); renderCourse(); $('#course-title').focus(); return; }
+    courseCur = getCourse(e.target.value) || courseCur;
+    renderCourse();
+  });
+  for (const [sel, key] of [['#course-title', 'title'], ['#course-meetings', 'meetings'], ['#course-objectives', 'objectives']])
+    $(sel).addEventListener('change', e => { courseCur[key] = e.target.value.trim(); putCourse(courseCur); renderCourseSelect(); });
+  $('#course-book').addEventListener('change', async e => {
+    if (e.target.value === '__add'){
+      e.target.value = courseCur.book || '';
+      await openFigLib();
+      $('#figlib-modal').addEventListener('close', async () => { bookMeta = null; await loadBooks(); renderCourseBooks(); }, { once: true });
+      return;
+    }
+    courseCur.book = e.target.value;
+    putCourse(courseCur);
+    renderCourseChat();
+  });
+  $('#course-delete').addEventListener('click', () => {
+    if (!confirm(`Delete the course plan “${courseCur.title || 'Untitled course'}”? Lecture decks you built stay in your deck list.`)) return;
+    saveCourses(loadCourses().filter(c => c.id !== courseCur.id));
+    courseCur = null;
+    openCourseScreen();
+  });
   $('#plan-cancel').addEventListener('click', () => $('#plan-modal').close());
   $('#plan-go').addEventListener('click', planLecture);
   $('#planprev-build').addEventListener('click', planBuildFromPreview);

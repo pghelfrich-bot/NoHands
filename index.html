@@ -20,6 +20,7 @@
     <button id="btn-redo" class="btn ghost" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
     <button id="btn-save" class="btn ghost" title="All changes saved" hidden>✓ Saved</button>
     <button id="btn-backup-resume" class="btn ghost backup-resume" title="The browser paused writing to your backup folder — click to allow it again" hidden>💾 Resume backup</button>
+    <button id="btn-course-back" class="btn ghost" hidden>🗓 Course</button>
     <button id="btn-decks"   class="btn ghost" title="Home — all your decks">Home</button>
     <button id="btn-outline" class="btn ghost" title="Paste a new outline">＋ Outline</button>
     <div class="dropdown">
@@ -40,6 +41,32 @@
 </header>
 
 <!-- ===================== OUTLINE SCREEN ===================== -->
+<main id="screen-course" class="screen" hidden>
+  <div id="course-head">
+    <button id="course-home" class="btn ghost small" type="button">◂ Home</button>
+    <select id="course-select" aria-label="Course"></select>
+    <input id="course-title" type="text" placeholder="Course name, e.g. BIO 432 Wildlife Management">
+    <label class="course-field">Textbook <select id="course-book"></select></label>
+    <input id="course-meetings" type="text" placeholder="Schedule, e.g. 14 weeks, Mon/Wed/Fri">
+    <button id="course-delete" class="btn ghost small danger" type="button" title="Delete this course plan (its decks stay)">🗑</button>
+  </div>
+  <div id="course-body">
+    <section id="course-chat-col">
+      <div id="course-chat" aria-live="polite"></div>
+      <div id="course-compose">
+        <textarea id="course-input" rows="3" placeholder="Chat with Claude about the course. E.g. “Move the deer population lecture to week 6” or “Split chapter 7 into two lectures”. Enter to send, Shift+Enter for a new line."></textarea>
+        <button id="course-send" class="btn primary" type="button">Send</button>
+      </div>
+    </section>
+    <section id="course-plan-col">
+      <div class="cp-top"><h2>Semester plan</h2><span id="course-plan-sum" class="muted"></span></div>
+      <label class="course-obj-label">Course objectives
+        <textarea id="course-objectives" rows="2" placeholder="Optional: what students should be able to do by the end of the course"></textarea></label>
+      <div id="course-plan"></div>
+    </section>
+  </div>
+</main>
+
 <main id="screen-outline" class="screen">
   <div class="outline-grid">
     <section class="card outline-left">
@@ -131,6 +158,7 @@ Design: free-text notes
       <button id="btn-import-deck" class="btn ghost">Import deck</button>
       <button id="btn-batch-outline" class="btn ghost" title="Build a separate deck from each outline .txt file you pick">Batch from outlines</button>
       <button id="btn-from-template" class="btn ghost" title="Start a new deck from a saved skeleton">From template</button>
+      <button id="btn-home-course" class="btn ghost" title="Plan a whole semester with Claude from your textbook, then build each lecture with one click">🗓 Plan a course</button>
       <button id="btn-home-plan" class="btn ghost" title="Plan a whole lecture from a topic and your objectives">🧭 Plan a lecture</button>
       <button id="btn-figlib" class="btn ghost" title="Add your course textbook (PDF) once — its figures and captions are saved so Auto-fill checks the textbook before the web">📚 Textbook figures</button>
       <button id="btn-home-pptx" class="btn ghost" title="Import a PowerPoint (.pptx) directly into a built deck — keeps every image, moves the full text into speaker notes, adds a takeaway to each slide, then pick a theme to restyle (takeaways use your Anthropic API key)">📥 Import PowerPoint</button>
