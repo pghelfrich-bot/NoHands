@@ -32,6 +32,16 @@
         <button id="export-pdf">PDF (print)</button>
         <button id="export-html">Standalone HTML</button>
         <button id="export-handout" title="Re-describes every image by looking at it (AI), then downloads a screen-reader-friendly handout for Canvas plus the slides as a bookmarked PDF (good for your tablet). Your hand-written descriptions are kept.">Accessible export ♿</button>
+        <div id="export-fill" hidden>
+          <div class="dd-sep">Fill-in versions (same layout, same slide numbers)</div>
+          <button id="exf-zip" title="All five below in one .zip">All fill-in versions (.zip)</button>
+          <button id="exf-proj-pptx" title="What students see: blanks, projector look, empty frames for drawings">Projector deck (.pptx)</button>
+          <button id="exf-proj-pdf">Projector deck (PDF)</button>
+          <button id="exf-pres" title="iPad portrait, one slide a page: fill-ins in gold, drawings shown, what to write and your notes underneath">Presenter deck, iPad (PDF)</button>
+          <button id="exf-guided" title="The projector slides, three a page, with lines beside each for students to fill in">Guided-notes handout (PDF)</button>
+          <button id="exf-full" title="The complete slides with every blank filled in, to post after class">Full-text deck (PDF)</button>
+          <div class="dd-sep"></div>
+        </div>
         <button id="export-outline" title="Download this deck's text as an outline you can bulk-edit and rebuild">Outline (.txt)</button>
       </div>
     </div>
@@ -102,6 +112,8 @@ Design: ocean blues, calm
         <button id="btn-outline-pptx"   class="btn ghost" title="Import a PowerPoint (.pptx) directly into a built deck — keeps every image, moves the full text into speaker notes, adds a takeaway to each slide, then pick a theme to restyle (takeaways use your Anthropic API key)">📥 PowerPoint (keeps images)</button>
         <span class="spacer"></span>
         <label class="check" title="Convert em dashes (—) in your outline into commas so labels read as flowing clauses"><input type="checkbox" id="outline-dedash" checked> — → ,</label>
+        <button id="btn-outline-draws" class="btn ghost" title="Fill-in mode: attach the drawing files your outline's DRAW: lines name (SVG, PNG or JPG)">📎 Drawings</button>
+        <span id="outline-draws-n" class="muted"></span>
         <button id="btn-outline-build"  class="btn primary">Build deck →</button>
       </div>
     </section>
@@ -263,6 +275,18 @@ Design: free-text notes
       <span id="slide-pos" class="muted"></span>
     </div>
 
+    <div id="fill-bar" hidden>
+      <span class="fb-tag">✎ Fill-in</span>
+      <label>Show <select id="fill-view">
+        <option value="presenter">Presenter (fill-ins in gold)</option>
+        <option value="projector">Projector (blanks)</option>
+        <option value="full">Full text</option>
+      </select></label>
+      <label>Projector <select id="fill-proj"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label>Presenter look <select id="fill-pres"><option value="normal">My usual style</option><option value="projector">Match the projector</option></select></label>
+      <button id="fill-draws" class="btn small" type="button" title="Attach the drawing files named on DRAW: lines">📎 Drawings</button>
+      <span class="muted fb-hint">▶ Present shows the projector version. Export ▾ has all versions.</span>
+    </div>
     <div id="canvas-wrap"><div id="canvas-scale"><div id="canvas"></div></div></div>
 
     <div id="ask-wrap">
@@ -615,6 +639,7 @@ Design: free-text notes
   <p id="paste-sub" class="modal-sub"></p>
   <textarea id="paste-text" rows="16" spellcheck="false" placeholder="Paste here"></textarea>
   <label class="check" id="paste-fill-row"><input type="checkbox" id="paste-fill" checked> Then find images automatically (free web search; with an API key each pick is also checked by AI)</label>
+  <div class="paste-draws-row"><button id="paste-draws" class="btn small" type="button" title="Fill-in mode: attach the drawing files the outline's DRAW: lines name">📎 Attach drawings</button> <span id="paste-draws-n" class="muted"></span></div>
   <div id="paste-status" class="status" hidden></div>
   <div class="modal-actions">
     <button id="paste-cancel" class="btn ghost" type="button">Cancel</button>
@@ -818,6 +843,7 @@ Design: free-text notes
 <input type="file" id="file-outline-batch" accept=".txt,.md,.markdown,.text,text/*" multiple hidden>
 <div id="toast" hidden></div>
 
+<input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
 <script src="app.js"></script>
 </body>
 </html>
