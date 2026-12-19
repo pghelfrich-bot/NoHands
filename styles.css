@@ -665,3 +665,14 @@ dialog.modal:not([open]){display:none}
 #cai-text,#paste-text{display:block;width:100%;box-sizing:border-box;background:#0c1117;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;margin:8px 0}
 .cai-steps{padding-left:20px;line-height:1.55}
 .cp-head .btn.ghost.small{padding:3px 7px;font-size:12px}
+
+/* ---------- fill-in mode ---------- */
+.dropdown-menu .dd-sep{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-dim);padding:8px 10px 4px;border-top:1px solid var(--line);margin-top:4px}
+.dropdown-menu .dd-sep:empty{padding:0;margin:4px 0 0}
+#fill-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:6px 12px;margin:0 0 6px;
+  background:color-mix(in srgb,#f2c14e 12%,var(--panel));border:1px solid color-mix(in srgb,#f2c14e 45%,var(--line));border-radius:10px;font-size:13px}
+#fill-bar[hidden]{display:none}
+#fill-bar .fb-tag{font-weight:700;color:#d9a62b}
+#fill-bar select{margin-left:4px}
+#fill-bar .fb-hint{font-size:12px}
+.paste-draws-row{margin:6px 0 2px}

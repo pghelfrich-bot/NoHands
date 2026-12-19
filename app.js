@@ -122,6 +122,28 @@ const SLIDE_CSS = `
 .slide *{box-sizing:border-box;margin:0}
 .slide .serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,Georgia,'Times New Roman',serif}
 .slide.dark{color:#edf3f9}
+/* fill-in mode: [[blanks]] keep the same box in every view (so handwriting lands
+   where the tablet shows the words); only the ink changes */
+.slide .lf-hasfill{line-height:1.6 !important}
+.slide .lf-fill{border-bottom:2px solid transparent}
+.slide.fv-presenter .lf-fill{color:#8a5d00 !important}
+.slide.fv-presenter.dark .lf-fill,.slide.fv-presenter .lf-chip:not(.lf-chip-light) .lf-fill{color:#f2c14e !important}
+.slide.fv-projector .lf-fill{color:transparent !important;-webkit-text-fill-color:transparent;text-shadow:none !important;border-bottom-color:rgba(23,37,47,.34)}
+.slide.fv-projector .lf-fill *{color:transparent !important;-webkit-text-fill-color:transparent;text-shadow:none !important}
+.slide.fv-projector.dark .lf-fill{border-bottom-color:rgba(255,255,255,.42)}
+/* the projector look: no dark boxes to write over (marker doesn't show on them).
+   Colours only, so nothing moves between versions */
+.slide.fv-projlook.light .lf-ann.lf-chip{background:#ffffff !important;color:#17252f !important;
+  box-shadow:inset 0 0 0 1.5px rgba(23,37,47,.2) !important}
+.slide.fv-projlook.light .lf-chip .lf-fill{color:#8a5d00 !important}
+.slide.fv-projector.fv-projlook.light .lf-chip .lf-fill{color:transparent !important}
+.slide .lf-draw{background:#ffffff;border:2px solid rgba(23,37,47,.28);border-radius:12px;overflow:hidden}
+.slide .lf-draw img{object-fit:contain !important;width:100%;height:100%}
+.slide .lf-draw-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:22px;
+  text-align:center;font-style:italic;font-size:22px;line-height:1.4;color:#3b4a57}
+.slide .lf-draw-text b{display:block;font-style:normal;font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#8a5d00;margin-bottom:8px}
+.slide.fv-projector .lf-draw{background:transparent;border-color:rgba(23,37,47,.3)}
+.slide.fv-projector.dark .lf-draw{border-color:rgba(255,255,255,.35)}
 .slide.light{color:#17252f}
 .slide .lf-motif{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
 .slide .lf-img{position:absolute}
@@ -446,12 +468,43 @@ function rerenderMath(){
    with KaTeX. Falls back to the raw source (delimiters included) until KaTeX
    has loaded, or if a segment doesn't parse as valid TeX. Plain text with no
    math is set via textContent exactly as before (cheap, common case). */
+const FILL_RE = /\[\[([\s\S]*?)\]\]/g;
+function hasFill(t){ return typeof t === 'string' && /\[\[[\s\S]*?\]\]/.test(t); }
+/* fill-in text shown in full (brackets dropped) */
+function stripFill(t){ return typeof t === 'string' ? t.replace(FILL_RE, '$1').replace(/\[\[|\]\]/g, '') : t; }
+/* plain text for a view: the projector/handout get a sized blank instead of the words */
+function fillPlain(t, view){
+  if (typeof t !== 'string') return t;
+  if (view !== 'projector') return stripFill(t);
+  return t.replace(FILL_RE, (m, inner) => '_'.repeat(Math.max(4, Math.round(inner.length * 1.4))));
+}
 function setMathContent(node, text){
   text = text == null ? '' : String(text);
+  if (hasFill(text)){
+    node.dataset.mathRaw = text;
+    node.textContent = '';
+    node.classList.add('lf-hasfill');
+    let last = 0;
+    for (const m of text.matchAll(FILL_RE)){
+      if (m.index > last) appendMathSegs(node, text.slice(last, m.index));
+      // reserve ~1.4× the words' width: handwriting is bigger than type
+      const span = el('span', 'lf-fill', `padding-right:${(m[1].length * 0.2).toFixed(2)}em;`);
+      appendMathSegs(span, m[1]);
+      node.appendChild(span);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) appendMathSegs(node, text.slice(last));
+    return;
+  }
+  node.classList.remove('lf-hasfill');
   const segs = splitMathSegments(text);
   if (segs.length === 1 && !segs[0].math){ node.textContent = text; delete node.dataset.mathRaw; return; }
   node.dataset.mathRaw = text;
   node.textContent = '';
+  appendMathSegs(node, text);
+}
+function appendMathSegs(node, text){
+  const segs = splitMathSegments(text);
   for (const seg of segs){
     if (!seg.math){ if (seg.text) node.appendChild(document.createTextNode(seg.text)); continue; }
     const span = el(seg.display ? 'div' : 'span', 'lf-math' + (seg.display ? ' lf-math-display' : ''));
@@ -1321,7 +1374,28 @@ function deEmDashDeck(deck){
   return d;
 }
 /* the deck as it should be exported — em-dash-screened unless turned off */
-function forExport(deck){ return settings.dedashExport !== false ? deEmDashDeck(deck) : deck; }
+function forExport(deck){
+  let d = settings.dedashExport !== false ? deEmDashDeck(deck) : deck;
+  // ordinary exports show fill-in text in full
+  if (deck.fillIn){ if (d === deck) d = JSON.parse(JSON.stringify(deck)); stripFillsDeck(d); }
+  return d;
+}
+function stripFillsDeck(d){
+  for (const s of d.slides || []){
+    s.headline = stripFill(s.headline); s.callout = stripFill(s.callout);
+    (s.annotations || []).forEach(a => { a.text = stripFill(a.text); a.full = stripFill(a.full); a.orig = stripFill(a.orig); });
+    (s.texts || []).forEach(t => { t.text = stripFill(t.text); });
+    if (Array.isArray(s.table)) s.table = s.table.map(row => row.map(stripFill));
+  }
+  d.fillView = 'full';
+  return d;
+}
+/* one version of a fill-in deck for export: same slides, same layout, a view */
+function fillVariant(deck, view){
+  const d = settings.dedashExport !== false ? deEmDashDeck(deck) : JSON.parse(JSON.stringify(deck));
+  d.fillView = view;
+  return d;
+}
 
 /* a "clean" copy for a minimal, label-free version of the slides: on figure
    slides the chip/label annotations are hidden, leaving just the headline, the
@@ -1368,6 +1442,7 @@ function parseOutline(text){
     notes:    /^(?:speaker\s*notes?|notes?)\s*[:\-]\s*(.*)$/i,
     roots:    /^(?:roots?|etymology)\s*[:\-]\s*(.+)$/i,
     say:      /^(?:say|pronunciation|pronounce)\s*[:\-]\s*(.+)$/i,
+    draw:     /^draw(?:ing)?\s*[:\-]\s*(.+)$/i,
   };
   const BULLET = /^[-*•·▪]\s+(.+)$/;
   const NUMPT  = /^\d+[\.\)]\s+(.+)$/;
@@ -1393,6 +1468,7 @@ function parseOutline(text){
     if ((m = line.match(F.callout)))  { s.callout = m[1].trim(); mode = null; return true; }
     if ((m = line.match(F.figure)))   { s.figure = m[1].trim(); mode = null; return true; }
     if ((m = line.match(F.roots)))    { s.roots = m[1].trim(); mode = null; return true; }
+    if ((m = line.match(F.draw)))     { s.draw = m[1].trim(); mode = null; return true; }
     if ((m = line.match(F.say)))      { s.say = m[1].trim().replace(/^\(\s*|\s*\)$/g, ''); mode = null; return true; }
     if ((m = line.match(F.notes)))    { s.notes = (s.notes ? s.notes + '\n' : '') + m[1]; mode = 'notes'; return true; }
     return false;
@@ -1424,6 +1500,10 @@ function parseOutline(text){
       if ((m = line.match(/^(?:presenter|presented by|by|speaker|author|instructor|teacher)\s*[:\-]\s*(.+)$/i)))
                                                                          { deck.presenter = m[1].trim(); continue; }
       if ((m = line.match(/^date\s*[:\-]\s*(.+)$/i)))                    { deck.date = m[1].trim(); continue; }
+      if ((m = line.match(/^mode\s*[:\-]\s*(.+)$/i))){ if (/fill/i.test(m[1])) deck.fillIn = true; continue; }
+      if ((m = line.match(/^projector\s*(?:theme|look)?\s*[:\-]\s*(.+)$/i))){ deck.projectorTheme = /dark/i.test(m[1]) ? 'dark' : 'light'; continue; }
+      if ((m = line.match(/^presenter\s*(?:style|look)\s*[:\-]\s*(.+)$/i))){ deck.presenterStyle = /projector|match|light/i.test(m[1]) ? 'projector' : 'normal'; continue; }
+      if (/^reading\s*:/i.test(line)) continue;
       if ((m = line.match(/^(?:design(?:\s*notes?)?|style|look|theme|vibe|notes?)\s*[:\-]\s*(.+)$/i)))
                                                                          { deck.designNotes += (deck.designNotes ? ' ' : '') + m[1].trim(); continue; }
       if (!deck.title){ deck.title = line; continue; }
@@ -1446,7 +1526,21 @@ function parseOutline(text){
   // post-process
   deck.title = deck.title || 'Untitled deck';
   deck.accent = accentFromNotes(deck.designNotes + ' ' + deck.title);
+  // fill-in mode: [[text]] is written on the board. Without "Mode: fill-in" the
+  // brackets just disappear. HEADLINE, NOTES and FIGURE never take blanks.
+  const fills = !!deck.fillIn;
+  if (fills && !deck.projectorTheme) deck.projectorTheme = 'light';
+  deck.fillWarnings = [];
+  const unfill = (sl, key, label) => {
+    if (typeof sl[key] === 'string' && /\[\[|\]\]/.test(sl[key])){
+      sl[key] = stripFill(sl[key]);
+      if (fills) deck.fillWarnings.push({ id: sl.id, msg: `${label} can't have a blank; brackets removed` });
+    }
+  };
+  deck.title = stripFill(deck.title);
   for (const sl of deck.slides){
+    unfill(sl, 'headline', 'HEADLINE'); unfill(sl, 'notes', 'NOTES'); unfill(sl, 'figure', 'FIGURE');
+    if (!fills){ sl.callout = stripFill(sl.callout); sl.points = (sl.points || []).map(stripFill); }
     if (sl.headline) sl.headline = fix(sl.headline);
     if (sl.callout)  sl.callout  = fix(sl.callout);
     if (sl.figure)   sl.figure   = fix(sl.figure);
@@ -1460,9 +1554,10 @@ function parseOutline(text){
       const pt = fix(bar[0]);
       const subject = bar[1] ? fix(bar[1]).trim() : '';
       // scene labels are names ("Sea urchins"), keep them whole rather than compressing
-      const short = isScene ? pt.trim() : shortenPoint(pt);
+      // a line with a blank stays whole: cutting it would cut the blank
+      const short = (isScene || hasFill(pt)) ? pt.trim() : shortenPoint(pt);
       const a = { id: uid(), text: short, full: pt, orig: pt, x: null, y: null };
-      if (subject) a.subject = subject;
+      if (subject) a.subject = stripFill(subject);
       return a;
     });
     const detail = sl.annotations.filter(a => a.full.trim() !== a.text.trim());
@@ -1513,6 +1608,10 @@ function deckToOutline(deck){
   if (deck.presenter) out.push(`Presenter: ${deck.presenter}`);
   if (deck.date) out.push(`Date: ${deck.date}`);
   if (deck.designNotes) out.push(`Design: ${deck.designNotes}`);
+  if (deck.fillIn){
+    out.push('Mode: fill-in', `Projector theme: ${deck.projectorTheme || 'light'}`);
+    if (deck.presenterStyle === 'projector') out.push('Presenter style: match projector');
+  }
   out.push('');
 
   deck.slides.forEach((s, i) => {
@@ -1529,6 +1628,7 @@ function deckToOutline(deck){
     }
     if (s.callout) out.push(`   CALLOUT: ${s.callout}`);
     if (s.figure) out.push(`   FIGURE: ${s.figure}`);
+    if (s.draw) out.push(`   DRAW: ${s.draw}`);
     const notes = stripPointDetails(s.notes);
     if (notes){
       const [first, ...rest] = notes.split('\n');
@@ -3416,13 +3516,30 @@ function roadmapGeom(n){
 
 /* ================= slide renderer ================= */
 
+let editorFillView = 'presenter';
+/* which version of a fill-in slide to draw: 'presenter' (fill-ins in gold),
+   'projector' (blanks) or 'full' (plain text) */
+function fillViewFor(deck, opts = {}){
+  if (opts.fillView) return opts.fillView;
+  if (deck.fillView) return deck.fillView;
+  return deck.fillIn ? editorFillView : 'full';
+}
+/* the projector look (plain light or dark, no photo) — for the projector view,
+   and for the presenter view when it's set to match */
+function fillThemeOf(deck, fv){
+  if (!deck.fillIn) return null;
+  const proj = fv === 'projector' || (fv === 'presenter' && deck.presenterStyle === 'projector');
+  return proj ? { dark: deck.projectorTheme === 'dark' } : null;
+}
 function renderSlide(slide, deck, opts = {}){
   textScale = deck.textScale || 1;
   const pal = palette(deck);
-  const dark = isDark(slide);
+  const fv = fillViewFor(deck, opts);
+  const fth = fillThemeOf(deck, fv);
+  const dark = fth ? fth.dark : isDark(slide);
   const accLine = dark ? pal.accent : pal.accentInk;
   // a slide can opt out of the deck's HD background (clean, write-over slides)
-  const bg = slide.noBg ? null : deck.background;
+  const bg = (slide.noBg || fth) ? null : deck.background;
   // an explicit Dark/Light theme choice overrides the photo's auto-detected
   // brightness, so the Theme dropdown visibly controls text treatment over a
   // background (and lets you correct a mis-classified photo)
@@ -3431,7 +3548,10 @@ function renderSlide(slide, deck, opts = {}){
   const cine = slide.type === 'content' && slide.images.length && effContentLayout(slide) === 'cinematic';
   const root = el('div', 'slide ' + (dark ? 'dark' : 'light') + bgCls + (cine ? ' cine' : '') + (deck.frame ? ' framed' : ''));
   root.dataset.type = slide.type;
-  root.style.background = slide.noBg && !dark ? '#ffffff' : (dark ? pal.darkBg : pal.lightBg);
+  root.classList.add('fv-' + fv);
+  if (fth) root.classList.add('fv-projlook');
+  root.dataset.fv = fv;
+  root.style.background = (slide.noBg || fth) && !dark ? '#ffffff' : (fth ? pal.darkSolid || pal.darkBg : (dark ? pal.darkBg : pal.lightBg));
   root.style.setProperty('--lf-accent', cine ? pal.accent : accLine);
 
   if (bg && bg.src){
@@ -3995,6 +4115,11 @@ function splitAnnTail(slide, a){
    isn't repeated). Used to seed a table from an outline's POINTS. */
 function tableRows(slide){
   return (slide.annotations || []).map(a => {
+    // a fill-in line is kept whole: split it at its first colon ("Lead: [[97%]] from people")
+    if (hasFill(a.full) && (a.text || '').trim() === (a.full || '').trim()){
+      const m = a.full.trim().match(/^([^\[:]+?)\s*:\s*(.+)$/);
+      if (m) return [m[1], m[2]];
+    }
     const term = (a.text || '').trim();
     let body = (a.full || '').trim();
     if (term){
@@ -4216,6 +4341,24 @@ function renderImages(root, slide, opts){
       `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px;z-index:${z};`);
     node.dataset.id = im.id;
     node.dataset.sel = 'img:' + im.id;
+    if (im.draw){
+      // a board drawing: shown on the presenter/full versions, an empty frame on the projector
+      node.classList.add('lf-draw');
+      if (root.dataset.fv !== 'projector'){
+        if (im.src){
+          const dimg = document.createElement('img');
+          dimg.src = im.src; dimg.alt = imgAlt(slide, im); dimg.draggable = false;
+          node.appendChild(dimg);
+        } else {
+          const t = el('div', 'lf-draw-text');
+          t.appendChild(el('b', '', '', im.drawFile ? 'Drawing file needed' : root.dataset.fv === 'presenter' ? 'Draw on the board' : 'Diagram'));
+          t.appendChild(document.createTextNode(im.drawFile ? im.drawFile : (im.drawText || '')));
+          node.appendChild(t);
+        }
+      }
+      root.appendChild(node);
+      return;
+    }
     const img = document.createElement('img');
     img.src = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
     img.alt = imgAlt(slide, im);
@@ -5405,6 +5548,7 @@ function selectSlide(i){
 }
 
 function updateToolbar(){
+  updateFillUI();
   const s = cur();
   if (!s) return;
   $('#type-select').value = s.type;
@@ -5969,7 +6113,7 @@ function interleave(lists){
    search and the batch "Fill figures" pass. */
 async function fetchImages(query, { limit = 24, alts = [], provs, transparent = false } = {}){
   provs = provs || Object.keys(PROVIDERS).filter(k => PROVIDERS[k].ready());
-  const queries = [query, ...alts].filter(Boolean);
+  const queries = [query, ...alts].filter(Boolean).map(stripFill);
   const perTerm = await Promise.all(queries.map(async term => {
     const settled = await Promise.allSettled(provs.map(p => PROVIDERS[p].search(term, { transparent })));
     return {
@@ -7048,6 +7192,8 @@ async function fillAuto(){
    AI-checked search; new wording is fact-checked against the same pages. */
 
 const ASK_SYS = `You are the editing assistant inside LectureFlow, an app a university biology teacher uses to build image-first lecture decks. The teacher types an instruction; you change the deck by returning edit operations. You never talk to the student audience, only edit the deck.
+
+In fill-in decks, text inside [[double brackets]] is what the teacher writes on the board (students see a blank). Keep the brackets when you rewrite that text, and only add new ones if asked (1 to 3 per slide, 8 words or fewer each, never in headlines or notes).
 
 You receive the deck as numbered slides (the numbers are the slide positions right now), which slide the teacher is looking at ("this slide" means that one), sometimes your last few exchanges with the teacher (so "make it shorter" refers back to them), and sometimes TEXTBOOK PAGES from the course textbook.
 
@@ -8564,7 +8710,7 @@ async function ensureEmbedded(deck){
   const jobs = [];
   for (const s of deck.slides)
     for (const im of s.images)
-      if (!im.src.startsWith('data:')) jobs.push(embedImage(im));
+      if (!im.draw && !im.src.startsWith('data:')) jobs.push(embedImage(im));
   if (deck.background && deck.background.src && !deck.background.src.startsWith('data:'))
     jobs.push(embedImage(deck.background));
   if (jobs.length) await Promise.allSettled(jobs);
@@ -8859,10 +9005,11 @@ function slidePlainText(s, deck){
   if (s.type !== 'title') parts.push(s.callout);
   for (const t of s.texts || []) parts.push(t.text);
   for (const im of s.images || []){
+    if (im.draw && deck.fillView === 'projector'){ parts.push('Space for a drawing'); continue; }
     const alt = imgAlt(s, im);
-    if (alt && !im.decorative) parts.push('Image: ' + alt);
+    if (alt && !im.decorative) parts.push((im.draw ? 'Drawing: ' : 'Image: ') + alt);
   }
-  return parts.filter(x => x && String(x).trim()).map(x => mathToPlainText(String(x)).trim()).join('\n');
+  return parts.filter(x => x && String(x).trim()).map(x => fillPlain(mathToPlainText(String(x)), deck.fillView).trim()).join('\n');
 }
 /* the PDF's built-in fonts only cover Latin-1: keep accents' base letters, drop the rest */
 function pdfSafe(t){
@@ -8965,14 +9112,53 @@ html,body{margin:0;padding:0}
   toast('Use the print dialog → “Save as PDF”');
 }
 
-async function exportPPTX(){
+/* PowerPoint text runs for a line with [[blanks]]: underlined space on the
+   projector, gold on the presenter, plain otherwise */
+function fillRuns(t, fv, dark){
+  const runs = [];
+  let last = 0;
+  for (const m of t.matchAll(FILL_RE)){
+    if (m.index > last) runs.push({ text: t.slice(last, m.index) });
+    if (fv === 'projector')
+      runs.push({ text: '\u00a0'.repeat(Math.max(4, Math.round(m[1].length * 1.4))), options: { underline: { style: 'sng', color: dark ? '8899AA' : '9AA7B2' } } });
+    else if (fv === 'presenter') runs.push({ text: m[1], options: { color: dark ? 'F2C14E' : '8A5D00' } });
+    else runs.push({ text: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < t.length) runs.push({ text: t.slice(last) });
+  return runs;
+}
+/* a drawing as a PNG PowerPoint can show everywhere (SVG support varies) */
+function rasterizeToPng(src, w, h){
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const k = 2, cv = document.createElement('canvas');
+        cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+        const r = Math.min(cv.width / (img.naturalWidth || w), cv.height / (img.naturalHeight || h));
+        const dw = (img.naturalWidth || w) * r, dh = (img.naturalHeight || h) * r;
+        ctx.drawImage(img, (cv.width - dw) / 2, (cv.height - dh) / 2, dw, dh);
+        resolve(cv.toDataURL('image/png'));
+      } catch (e){ resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function exportPPTX(opts = {}){
   if (!guardDeck()) return;
   toast('Preparing PowerPoint…', 15000);
   try { await loadScript('https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js'); }
   catch (e) { toast('Could not load the PPTX library — check your network'); return; }
   await ensureEmbedded(state.deck);
 
-  const deck = forExport(state.deck), pal = palette(deck);
+  const deck = opts.deck || forExport(state.deck), pal = palette(deck);
+  const fv = deck.fillView || 'full';
+  const projAll = !!fillThemeOf(deck, fv);
   const TS = deck.textScale || 1;
   const p = new window.PptxGenJS();
   p.defineLayout({ name: 'LF', width: 13.333, height: 7.5 });
@@ -8982,10 +9168,15 @@ async function exportPPTX(){
   const SERIF = 'Georgia', SANS = 'Arial';
 
   const bg = deck.background;
-  const bgData = (bg && bg.src && bg.src.startsWith('data:'))
+  const bgData = (!projAll && bg && bg.src && bg.src.startsWith('data:'))
     ? await blurImageDataURL(bg.src, bg.blur || 0) : null;
   // sharp (unblurred) variant for the first slide, when that option is set
-  const bgDataSharp = (deck.bgSharpFirst && bg && bg.src && bg.src.startsWith('data:')) ? bg.src : null;
+  const bgDataSharp = (!projAll && deck.bgSharpFirst && bg && bg.src && bg.src.startsWith('data:')) ? bg.src : null;
+  // drawings go in as PNGs
+  const drawPng = new Map();
+  if (fv !== 'projector')
+    for (const sd of deck.slides) for (const im of sd.images)
+      if (im.draw && im.src) drawPng.set(im.id, await rasterizeToPng(im.src, im.w, im.h));
   // no colour wash — let the photo show; text colour follows the photo brightness
   // with a contrasting drop shadow for legibility
   const bgTextLight = !!(bgData && bg.dark);
@@ -9019,15 +9210,18 @@ async function exportPPTX(){
   };
 
   for (const [idx, s] of deck.slides.entries()) {
-    const dark = isDark(s);
+    const fth = fillThemeOf(deck, fv);
+    const dark = fth ? fth.dark : isDark(s);
+    const projLight = !!(fth && !dark);   // projector look: white boxes, nothing dark to write over
     // cinematic reveal: for content slides create one PPTX slide per reveal step
+    // (not in fill-in decks: every version must keep the same slide numbers)
     const isContentBranch = s.type !== 'title' && s.type !== 'roadmap' && s.type !== 'section' && s.type !== 'takeaway';
-    const revealAnns = deck.motion && isContentBranch && s.annotations && s.annotations.length > 0;
+    const revealAnns = deck.motion && !deck.fillIn && isContentBranch && s.annotations && s.annotations.length > 0;
     const revSteps = revealAnns ? s.annotations.length + 1 : 1;
     for (let revStep = 0; revStep < revSteps; revStep++) {
     const maxAnns = revealAnns ? revStep : Infinity;
     const sl = p.addSlide();
-    sl.background = { color: C(dark ? pal.darkSolid : pal.lightSolid) };
+    sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : pal.lightSolid) };
     addBackground(sl, idx);
     let ink = dark ? 'EDF3F9' : '17252F';
     if (bgData) ink = bgTextLight ? 'F4F8FB' : '16222C';
@@ -9036,7 +9230,11 @@ async function exportPPTX(){
 
     const rule = (x, y, w) => sl.addShape('rect', { x: I(x), y: I(y), w: I(w), h: I(5), fill: { color: accBar } });
     // PPTX text boxes can't typeset $...$ / $$...$$ TeX, so flatten it to readable plain text
-    const T = (text, o) => sl.addText(mathToPlainText(text), { fontFace: SANS, color: ink, shadow: txtShadow, ...o });
+    const T = (text, o) => {
+      const t = mathToPlainText(text);
+      const base = { fontFace: SANS, color: ink, shadow: txtShadow, ...o };
+      return sl.addText(hasFill(t) ? fillRuns(t, fv, dark) : t, base);
+    };
     const boxAlign = key => (s.boxes && s.boxes[key] && s.boxes[key].align) || undefined;
     const boxObj = key => (s.boxes && s.boxes[key]) || {};
     // custom text colour / background fill carried over from the editor
@@ -9190,7 +9388,7 @@ async function exportPPTX(){
           const bodyCol = dark ? 'E4ECF3' : '24313D';
           const lineCol = dark ? '3A4A5C' : 'DBE4EC';
           const trows = grid.map((row, i) => row.map((cell, j) => ({
-            text: cell,
+            text: hasFill(cell) ? fillRuns(cell, fv, dark) : cell,
             options: { bold: j === 0, color: j === 0 ? acc : bodyCol,
               fill: { color: i % 2 ? altFill : rowFill }, valign: 'middle', align: 'left' },
           })));
@@ -9252,11 +9450,11 @@ async function exportPPTX(){
               // white text stays legible (matches the .has-bg CSS rule)
               const chipTransp = isLight ? 0 : (deck.background && deck.background.src ? 8 : 28);
               sl.addShape('roundRect', { x: I(x), y: I(y), w: I(w), h: I(boxH), rectRadius: 0.05,
-                fill: { color: a.bg ? C(a.bg) : (isLight ? 'F6EFE2' : '0A121C'), transparency: a.bg ? 0 : chipTransp },
-                line: { type: 'none' } });
+                fill: { color: a.bg ? C(a.bg) : projLight ? 'FFFFFF' : (isLight ? 'F6EFE2' : '0A121C'), transparency: (a.bg || projLight) ? 0 : chipTransp },
+                line: projLight ? { color: 'C3CCD4', width: 1 } : { type: 'none' } });
               sl.addShape('rect', { x: I(x), y: I(y), w: I(def.banner ? 6 : 4), h: I(boxH), fill: { color: accBar } });
               T(dispText, { x: I(x + 14), y: I(y), w: I(w - 22), h: I(boxH), fontSize: pt(fs), bold: true,
-                valign: 'middle', align: a.align, color: a.color ? C(a.color) : (isLight ? '23303D' : 'FFFFFF') });
+                valign: 'middle', align: a.align, color: a.color ? C(a.color) : ((isLight || projLight) ? '23303D' : 'FFFFFF') });
               if (L.connectors && !def.banner && arrowC){
                 const fig = figRectOf(s);
                 const { a: A, t: Tg } = annLeader(fig, a, { x, y }, w, boxH);
@@ -9293,11 +9491,11 @@ async function exportPPTX(){
             const calloutFs = (L.callout.fs || 22) * TS;
             const boxH = chipBoxH(s.callout, L.callout.w, calloutFs, padY);
             sl.addShape('roundRect', { x: I(L.callout.x), y: I(L.callout.y), w: I(L.callout.w), h: I(boxH), rectRadius: 0.05,
-              fill: { color: cobj.bg ? C(cobj.bg) : (isLight ? 'F6EFE2' : '0A121C'), transparency: cobj.bg ? 0 : (isLight ? 0 : 28) },
-              line: { type: 'none' } });
+              fill: { color: cobj.bg ? C(cobj.bg) : projLight ? 'FFFFFF' : (isLight ? 'F6EFE2' : '0A121C'), transparency: (cobj.bg || projLight) ? 0 : (isLight ? 0 : 28) },
+              line: projLight ? { color: 'C3CCD4', width: 1 } : { type: 'none' } });
             sl.addShape('rect', { x: I(L.callout.x), y: I(L.callout.y), w: I(6), h: I(boxH), fill: { color: accBar } });
             T(s.callout, { x: I(L.callout.x + 14), y: I(L.callout.y), w: I(L.callout.w - 22), h: I(boxH), fontSize: pt(calloutFs), bold: true,
-              valign: 'middle', align: boxAlign('callout'), color: cobj.color ? C(cobj.color) : (isLight ? '23303D' : 'FFFFFF') });
+              valign: 'middle', align: boxAlign('callout'), color: cobj.color ? C(cobj.color) : ((isLight || projLight) ? '23303D' : 'FFFFFF') });
           } else {
             sl.addShape('rect', { x: I(L.callout.x), y: I(L.callout.y), w: I(4), h: I(70), fill: { color: accBar } });
             T(s.callout, { x: I(L.callout.x + 12), y: I(L.callout.y), w: I(L.callout.w - 16), h: I(70), italic: true, fontSize: pt((L.callout.fs || 18) * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
@@ -9356,6 +9554,18 @@ async function exportPPTX(){
     const cineFirst = (cl.fullBleed && s.images.length) ? s.images[0] : null;
     for (const im of s.images){
       if (im === cineFirst) continue;   // already drawn full-bleed beneath the text
+      if (im.draw){
+        // board drawing: a frame, with the drawing in it except on the projector
+        sl.addShape('roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.06,
+          fill: fv === 'projector' ? { type: 'none' } : { color: 'FFFFFF' },
+          line: { color: dark ? '8899AA' : 'A9B4BE', width: 1.5 } });
+        const png = drawPng.get(im.id);
+        if (png) sl.addImage({ data: png, altText: imgAlt(s, im), x: I(im.x + 6), y: I(im.y + 6), w: I(im.w - 12), h: I(im.h - 12) });
+        else if (fv !== 'projector' && (im.drawText || im.drawFile))
+          sl.addText(im.drawText || im.drawFile, { x: I(im.x + 12), y: I(im.y + 12), w: I(im.w - 24), h: I(im.h - 24),
+            fontFace: SANS, fontSize: 14, italic: true, color: '3B4A57', align: 'center', valign: 'middle' });
+        continue;
+      }
       const data = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
       if (!data.startsWith('data:')) continue;
       const alt = imgAlt(s, im);
@@ -9421,7 +9631,8 @@ async function exportPPTX(){
     addFrame(sl, true);
   }
 
-  await p.writeFile({ fileName: safeName(deck.title) + '.pptx' });
+  if (opts.asBlob) return await p.write({ outputType: 'blob' });
+  await p.writeFile({ fileName: opts.fileName || (safeName(deck.title) + '.pptx') });
   toast('PowerPoint downloaded');
 }
 
@@ -9461,7 +9672,7 @@ function renderPresent(dir = 0){
   stage.style.width = (SLIDE_W * sc) + 'px';
   stage.style.height = (SLIDE_H * sc) + 'px';
   const slide = deck.slides[presentIdx];
-  const node = renderSlide(slide, deck, { index: presentIdx, total: deck.slides.length });
+  const node = renderSlide(slide, deck, { index: presentIdx, total: deck.slides.length, fillView: deck.fillIn ? 'projector' : undefined });
   if (deck.motion) node.classList.add('lf-motion');
   node.style.transformOrigin = 'top left';
 
@@ -9603,7 +9814,294 @@ function deckCheck(deck){
         detail: 'Add the sentence you’ll say — notes also carry into exports.' });
   });
 
+  if (deck.fillIn) out.push(...fillChecks(deck));
   return out;
+}
+
+/* fill-in mode warnings (never errors): brackets that don't pair up, too many
+   or too-long blanks, and drawings whose file hasn't been attached */
+function fillChecks(deck){
+  const out = [];
+  const words = t => t.trim().split(/\s+/).filter(Boolean).length;
+  deck.slides.forEach((s, idx) => {
+    const scene = ['scene', 'profile'].includes(s.layout);
+    const texts = [];
+    (s.annotations || []).forEach(a => texts.push({ t: (a.full && a.full.trim()) ? a.full : (a.text || ''), label: true }));
+    if (s.callout) texts.push({ t: s.callout });
+    (s.texts || []).forEach(t => texts.push({ t: t.text || '' }));
+    if (Array.isArray(s.table)) s.table.forEach(r => r.forEach(c => texts.push({ t: c || '' })));
+    let blanks = 0;
+    for (const { t, label } of texts){
+      const opens = (t.match(/\[\[/g) || []).length, closes = (t.match(/\]\]/g) || []).length;
+      const pairs = [...t.matchAll(FILL_RE)];
+      if (opens !== closes || pairs.some(m => /\[\[/.test(m[1])))
+        out.push({ level: 'warn', slide: idx, title: 'Brackets don’t pair up', detail: `“${t}”: every [[ needs a matching ]]. Until then it shows as typed.` });
+      blanks += pairs.length;
+      for (const m of pairs){
+        const n = words(m[1]);
+        if (n > 8) out.push({ level: 'warn', slide: idx, title: `A blank is ${n} words`, detail: `“${m[1]}”: keep blanks to 8 words or fewer so you can write them in under 10 seconds.` });
+        else if (scene && label && n > 3) out.push({ level: 'warn', slide: idx, title: `A label blank is ${n} words`, detail: `“${m[1]}”: blanks on scene and profile labels work best at 3 words or fewer.` });
+      }
+    }
+    if (blanks > 4) out.push({ level: 'warn', slide: idx, title: `${blanks} blanks on one slide`, detail: 'Aim for 1 to 3, never more than 4: students need printed anchors to follow along.' });
+    for (const im of s.images || []) if (im.draw && im.drawFile && !im.src)
+      out.push({ level: 'warn', slide: idx, title: 'Drawing file not attached', detail: `“${im.drawFile}” wasn't uploaded with the outline. Use 📎 Drawings in the fill-in bar to add it.` });
+  });
+  for (const w of deck.fillWarnings || []){
+    const idx = deck.slides.findIndex(s => s.id === w.id);
+    if (idx >= 0) out.push({ level: 'info', slide: idx, title: 'Blank removed', detail: w.msg });
+  }
+  return out;
+}
+
+/* ================= ✎ Fill-in mode =================
+   One outline, matched versions: [[text]] is what the teacher writes on the
+   board. Every version is drawn from the same slide layout — only the ink
+   changes — so handwriting lands exactly where the tablet shows the words.
+   Nothing here calls the AI. */
+
+/* ---- board drawings (DRAW: lines) ---- */
+const drawFiles = new Map();      // lower-case file name → { name, src, w, h }
+let drawTarget = 'pending';       // 'pending' (next build) | 'deck' (the open deck)
+const DRAW_FILE_RE = /\.(svg|png|jpe?g|gif|webp)$/i;
+function drawBase(name){ return String(name || '').trim().split(/[\\/]/).pop().toLowerCase(); }
+
+function readDrawFile(f){
+  return new Promise(resolve => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const src = fr.result;
+      const img = new Image();
+      const done = (w, h) => resolve({ name: f.name, src, w: w || 800, h: h || 600 });
+      img.onload = () => done(img.naturalWidth, img.naturalHeight);
+      img.onerror = () => done(800, 600);
+      img.src = src;
+    };
+    fr.onerror = () => resolve(null);
+    fr.readAsDataURL(f);
+  });
+}
+async function addDrawFiles(files){
+  const got = [];
+  for (const f of files){
+    const r = await readDrawFile(f);
+    if (r){ drawFiles.set(drawBase(r.name), r); got.push(r.name); }
+  }
+  return got;
+}
+function drawImageFor(slide, spec){
+  spec = String(spec || '').trim();
+  const isFile = DRAW_FILE_RE.test(spec);
+  const rec = isFile ? drawFiles.get(drawBase(spec)) : null;
+  const box = defaultImagePlacement(slide, rec ? rec.w : 800, rec ? rec.h : 600);
+  return { id: uid(), src: rec ? rec.src : '', draw: true,
+    drawFile: isFile ? spec.split(/[\\/]/).pop() : '', drawText: isFile ? '' : spec,
+    desc: isFile ? `Diagram drawn in class: ${slide.headline || 'see slide'}` : spec, ...box };
+}
+/* give each DRAW: slide its drawing, and fill in files attached since */
+function applyDraws(deck){
+  let added = 0, attached = 0;
+  for (const s of deck.slides){
+    const have = (s.images || []).filter(im => im.draw);
+    if (s.draw && !have.length){ s.images.push(drawImageFor(s, s.draw)); added++; continue; }
+    for (const im of have){
+      const rec = im.drawFile && drawFiles.get(drawBase(im.drawFile));
+      if (rec && im.src !== rec.src){ im.src = rec.src; attached++; }
+    }
+  }
+  return { added, attached };
+}
+function missingDraws(deck){
+  const out = [];
+  for (const s of deck.slides) for (const im of s.images || []) if (im.draw && im.drawFile && !im.src) out.push(im.drawFile);
+  return out;
+}
+function updateDrawCount(){
+  const n = drawFiles.size;
+  const txt = n ? `${n} drawing${n === 1 ? '' : 's'} attached` : '';
+  ['#outline-draws-n', '#paste-draws-n'].forEach(id => { const e = $(id); if (e) e.textContent = txt; });
+}
+function pickDrawFiles(target){
+  drawTarget = target;
+  const inp = $('#file-draws');
+  inp.value = '';
+  inp.click();
+}
+async function onDrawFilesPicked(files){
+  const got = await addDrawFiles(Array.from(files || []));
+  updateDrawCount();
+  if (drawTarget === 'deck' && state.deck){
+    checkpoint();
+    const { added, attached } = applyDraws(state.deck);
+    refreshAll();
+    const miss = missingDraws(state.deck);
+    toast(`${attached + added ? `Attached ${attached + added} drawing${attached + added === 1 ? '' : 's'}` : 'No DRAW line in this deck matches those file names'}`
+      + (miss.length ? `. Still missing: ${miss.join(', ')}` : ''), 8000);
+  } else if (got.length) toast(`${got.length} drawing${got.length === 1 ? '' : 's'} ready: ${got.join(', ')}`, 5000);
+}
+
+/* ---- the editor's fill-in bar ---- */
+function updateFillUI(){
+  const d = state.deck;
+  const on = !!(d && d.fillIn);
+  const bar = $('#fill-bar'); if (bar) bar.hidden = !on;
+  const ex = $('#export-fill'); if (ex) ex.hidden = !on;
+  if (!on) return;
+  $('#fill-view').value = editorFillView;
+  $('#fill-proj').value = d.projectorTheme || 'light';
+  $('#fill-pres').value = d.presenterStyle || 'normal';
+}
+
+/* ---- exports ---- */
+function fillWrites(s){
+  const out = [];
+  const scan = t => { if (typeof t === 'string') for (const m of t.matchAll(FILL_RE)) out.push(stripFill(m[1]).trim()); };
+  (s.annotations || []).forEach(a => scan((a.full && a.full.trim()) ? a.full : a.text));
+  scan(s.callout);
+  (s.texts || []).forEach(t => scan(t.text));
+  if (Array.isArray(s.table)) s.table.forEach(r => r.forEach(scan));
+  return out.filter(Boolean);
+}
+
+/* presenter deck: iPad portrait, one slide a page, what to write + notes under it */
+async function buildPresenterPDF(deck, { onProgress } = {}){
+  await loadScript(JSPDF_URL);
+  const { jsPDF } = window.jspdf;
+  const PW = 768, PH = 1024, M = 28, SW = PW - 2 * M, SH = Math.round(SW * 9 / 16);
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: [PW, PH], compress: true });
+  doc.setProperties({ title: pdfSafe((deck.title || 'Lecture') + ' (presenter)'), creator: 'LectureFlow' });
+  const n = deck.slides.length;
+  for (let i = 0; i < n; i++){
+    const s = deck.slides[i];
+    onProgress && onProgress(i + 1, n);
+    if (i) doc.addPage([PW, PH], 'portrait');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(110, 120, 130);
+    doc.text(pdfSafe(deck.title || ''), M, 22, { maxWidth: SW - 120 });
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(30, 40, 50);
+    doc.text(`Slide ${i + 1} / ${n}`, PW - M, 22, { align: 'right' });
+    doc.addImage(await slideJPEG(s, deck, i, n), 'JPEG', M, 34, SW, SH, undefined, 'FAST');
+    doc.setDrawColor(200, 206, 212); doc.setLineWidth(0.6); doc.rect(M, 34, SW, SH);
+    let y = 34 + SH + 30;
+    const page = (cont) => {
+      doc.addPage([PW, PH], 'portrait');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(30, 40, 50);
+      doc.text(pdfSafe(`Slide ${i + 1} / ${n}: ${cont}`), M, 30);
+      return 56;
+    };
+    const writes = fillWrites(s);
+    if (writes.length){
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(138, 93, 0);
+      doc.text('Write on the board', M, y); y += 20;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(15);
+      for (const [k, w] of writes.entries()){
+        for (const line of doc.splitTextToSize(pdfSafe(`${k + 1}. ${w}`), SW)){
+          if (y > PH - M){ y = page('write on the board, continued'); doc.setFont('helvetica', 'normal'); doc.setFontSize(15); doc.setTextColor(138, 93, 0); }
+          doc.text(line, M, y); y += 20;
+        }
+      }
+      y += 10;
+    }
+    if ((s.images || []).some(im => im.draw)){
+      const d = s.images.find(im => im.draw);
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(13); doc.setTextColor(138, 93, 0);
+      for (const line of doc.splitTextToSize(pdfSafe('Draw: ' + (d.drawText || 'the diagram shown above')), SW)){
+        doc.text(line, M, y); y += 18;
+      }
+      y += 8;
+    }
+    const notes = stripFill(stripPointDetails(s.notes || '')).trim();
+    if (notes){
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(30, 40, 50);
+      doc.text('Notes', M, y); y += 20;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(14); doc.setTextColor(40, 50, 60);
+      for (const line of doc.splitTextToSize(pdfSafe(notes), SW)){
+        if (y > PH - M){ y = page('notes, continued'); doc.setFont('helvetica', 'normal'); doc.setFontSize(14); doc.setTextColor(40, 50, 60); }
+        doc.text(line, M, y); y += 19;
+      }
+    }
+    try { doc.outline.add(null, pdfBookmarkLabel(s, i), { pageNumber: doc.getNumberOfPages() - 0 }); } catch (e){}
+  }
+  return doc.output('blob');
+}
+
+/* guided notes: the projector slides, three a page, ruled lines beside each */
+async function buildGuidedNotesPDF(deck, { onProgress } = {}){
+  await loadScript(JSPDF_URL);
+  const { jsPDF } = window.jspdf;
+  const PW = 612, PH = 792, M = 36, IW = 300, IH = Math.round(IW * 9 / 16), SLOT = 232, TOP = 70;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter', compress: true });
+  doc.setProperties({ title: pdfSafe((deck.title || 'Lecture') + ': guided notes'), subject: 'Guided notes', creator: 'LectureFlow' });
+  try { doc.setLanguage('en-US'); } catch (e){}
+  const n = deck.slides.length;
+  for (let i = 0; i < n; i++){
+    const k = i % 3;
+    if (k === 0){
+      if (i) doc.addPage('letter', 'portrait');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(25, 35, 45);
+      doc.text(pdfSafe(deck.title || 'Lecture'), M, 40, { maxWidth: 360 });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90, 100, 110);
+      doc.text('Name ______________________', PW - M, 40, { align: 'right' });
+      doc.text(`Page ${Math.floor(i / 3) + 1} of ${Math.ceil(n / 3)}`, PW - M, PH - 20, { align: 'right' });
+    }
+    const s = deck.slides[i];
+    onProgress && onProgress(i + 1, n);
+    const y0 = TOP + k * SLOT;
+    doc.addImage(await slideJPEG(s, deck, i, n), 'JPEG', M, y0, IW, IH, undefined, 'FAST');
+    doc.setDrawColor(190, 198, 206); doc.setLineWidth(0.6); doc.rect(M, y0, IW, IH);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(90, 100, 110);
+    doc.text(`Slide ${i + 1}`, M, y0 + IH + 14);
+    doc.setDrawColor(175, 184, 192); doc.setLineWidth(0.5);
+    for (let ly = y0 + 18; ly <= y0 + SLOT - 22; ly += 24) doc.line(M + IW + 18, ly, PW - M, ly);
+    const txt = pdfSafe(slidePlainText(s, deck));
+    if (txt){
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+      doc.text(doc.splitTextToSize(txt, IW - 20), M + 10, y0 + 16, { renderingMode: 'invisible' });
+    }
+  }
+  return doc.output('blob');
+}
+
+const FILL_EXPORTS = {
+  projPptx: { label: 'projector deck (.pptx)', file: d => `${safeName(d.title)} - projector.pptx`,
+    build: async d => exportPPTX({ deck: fillVariant(d, 'projector'), asBlob: true }) },
+  projPdf:  { label: 'projector deck (PDF)', file: d => `${safeName(d.title)} - projector.pdf`,
+    build: async (d, p) => buildSlidesPDF(fillVariant(d, 'projector'), { onProgress: p }) },
+  pres:     { label: 'presenter deck (iPad PDF)', file: d => `${safeName(d.title)} - presenter (iPad).pdf`,
+    build: async (d, p) => buildPresenterPDF(fillVariant(d, 'presenter'), { onProgress: p }) },
+  guided:   { label: 'guided-notes handout (PDF)', file: d => `${safeName(d.title)} - guided notes.pdf`,
+    build: async (d, p) => buildGuidedNotesPDF(fillVariant(d, 'projector'), { onProgress: p }) },
+  full:     { label: 'full-text deck (PDF)', file: d => `${safeName(d.title)} - full text.pdf`,
+    build: async (d, p) => buildSlidesPDF(fillVariant(d, 'full'), { onProgress: p }) },
+};
+async function fillPrep(){
+  if (!guardDeck()) return false;
+  await ensureEmbedded(state.deck);
+  if (deckHasMath(state.deck)) await ensureKatex().catch(() => {});
+  return true;
+}
+async function exportFill(key){
+  if (!(await fillPrep())) return;
+  const x = FILL_EXPORTS[key];
+  toast(`Building the ${x.label}…`, 60000);
+  try {
+    const blob = await x.build(state.deck, (k, n) => toast(`Building the ${x.label}… slide ${k} of ${n}`, 60000));
+    downloadBlob(x.file(state.deck), blob);
+    const miss = missingDraws(state.deck);
+    toast(`Downloaded the ${x.label}` + (miss.length ? `. Drawing still missing: ${miss.join(', ')}` : ''), 7000);
+  } catch (e){ toast(`Could not build the ${x.label} (${e.message || 'error'})`, 9000); }
+}
+async function exportFillAll(){
+  if (!(await fillPrep())) return;
+  try {
+    if (!window.JSZip) await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
+    const zip = new window.JSZip();
+    for (const [key, x] of Object.entries(FILL_EXPORTS)){
+      toast(`Building the ${x.label}…`, 60000);
+      zip.file(x.file(state.deck), await x.build(state.deck, (k, n) => toast(`Building the ${x.label}… slide ${k} of ${n}`, 60000)));
+    }
+    downloadBlob(`${safeName(state.deck.title)} - fill-in versions.zip`, await zip.generateAsync({ type: 'blob' }));
+    toast('Downloaded all five: projector .pptx and PDF, presenter (iPad), guided notes, full text', 8000);
+  } catch (e){ toast('Could not build the fill-in versions (' + (e.message || 'error') + ')', 9000); }
 }
 
 /* ---------- image description (alt text) editor ---------- */
@@ -10352,6 +10850,13 @@ async function runCourseExport(){
           files.push({ name: base + '-slides-without-labels.pdf', title: `Slides without labels: ${l.title}`, note: '(for taking your own notes)' });
         } catch (e){ problems.push(`“${l.title}”: slides without labels failed`); }
       }
+      if (deck.fillIn && want.slides){
+        // fill-in lecture: students also get the guided notes to fill in during class
+        try {
+          zip.file(dir + base + '-guided-notes.pdf', await buildGuidedNotesPDF(fillVariant(deck, 'projector'), { onProgress: (n, t) => cxStatus(`${tag}: guided notes ${n} of ${t}…`) }));
+          files.push({ name: base + '-guided-notes.pdf', title: `Guided notes: ${l.title}`, note: '(print and fill in during class)' });
+        } catch (e){ problems.push(`“${l.title}”: guided notes failed`); }
+      }
       const pg = parsePages(l.pages);
       if (want.reading && srcDoc && pg){
         try {
@@ -10403,7 +10908,7 @@ You help me, a university biology teacher, write lectures for LectureFlow, an ap
 ======================================================================
 1. HOW TO REPLY
 ======================================================================
-- A full lecture: reply with the complete LectureFlow outline inside ONE code block (so I can copy it in one click). A sentence or two before the block is fine (for example, anything important you could not find in the pages); nothing after it.
+- A full lecture: reply with the complete LectureFlow outline inside ONE code block (so I can copy it in one click). A sentence or two before the block is fine (for example, anything important you could not find in the pages); nothing after it, except the SVG drawings of a fill-in lecture (section 8), each in its own code block.
 - Changes to a lecture: send the WHOLE outline again in one code block, never just the changed part, so I can paste it over the old one.
 - A semester plan: reply in the COURSE PLAN FORMAT (section 3), inside ONE code block.
 - Anything else (questions, brainstorming, checking the plan): reply normally, no code block.
@@ -10455,12 +10960,12 @@ ${recipe.trim()}
 6. FORMAT RULES (LectureFlow reads the outline line by line)
 ======================================================================
 - Number the slides 1, 2, 3 ... with no gaps, each starting on its own line as "N. TYPE: <type>". Field lines below it are indented by three spaces.
-- Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY, each followed by a colon. One of each per slide at most.
+- Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY (and DRAW in fill-in lectures), each followed by a colon. One of each per slide at most.
 - Each point is its own line starting with "- ". Don't number points (except the objectives, which start "#1.", "#2." inside the "- " line).
 - Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. Use that on purpose on comparison and table slides: "Peregrine: dives on birds in open air" shows "Peregrine" as the heading with the rest as detail. Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
 - Scene and profile points use " | " with a space on both sides: "- Osprey | osprey (Pandion haliaetus) carrying a fish".
 - CALLOUT is one line. HEADLINE is one line.
-- NOTES may run over several lines, but inside NOTES never start a line with "-", "*", "•", "#", a number followed by "." or ")", or a field-like word followed by a colon (Type, Headline, Heading, Title, Layout, Format, Points, Bullets, Content, Callout, Highlight, Quote, Stat, Figure, Image, Visual, Photo, Img, Notes, Roots, Etymology, Say, Pronunciation). Those would be read as new points, fields or slides. Write quiz answers as "Question 1: answer" and lists as sentences.
+- NOTES may run over several lines, but inside NOTES never start a line with "-", "*", "•", "#", a number followed by "." or ")", or a field-like word followed by a colon (Type, Headline, Heading, Title, Layout, Format, Points, Bullets, Content, Callout, Highlight, Quote, Stat, Figure, Image, Visual, Photo, Img, Notes, Roots, Etymology, Say, Pronunciation, Draw, Drawing). Those would be read as new points, fields or slides. Write quiz answers as "Question 1: answer" and lists as sentences.
 - Never write a line of only dashes ("---"), and never use "##" headings. The only "#" heading is the deck title on the first line.
 - No em dashes anywhere (use commas, colons or parentheses). En dashes in page ranges are fine.
 - No markdown inside the outline: no bold, italics, links or tables.
@@ -10476,7 +10981,30 @@ LectureFlow searches the textbook first, then the web, for every FIGURE and ever
 - Avoid pictures that can't exist as photos (abstract ideas, invented scenes); use a diagram or a real example instead.
 
 ======================================================================
-8. CHECK BEFORE YOU SEND
+8. FILL-IN MODE (only when I ask for a fill-in lecture)
+======================================================================
+Sometimes I project the slides onto a whiteboard and write the key words in by hand with a marker. LectureFlow then makes matched versions from one outline: a projector deck where the fill-in text is a blank, a presenter deck for my tablet with the fill-in text in gold, a guided-notes handout and a full-text deck. You decide every blank; LectureFlow never picks blanks itself.
+- Put these two lines right under the Reading line:
+Mode: fill-in
+Projector theme: light
+- Mark fill-in text with double square brackets, in POINTS, CALLOUT, or scene and profile labels only:
+   - Toxicology: [[what a chemical does to one body]]
+   - [[Ecotoxicology]]: what it does to populations and ecosystems
+   - [[Peregrine falcon]] | peregrine falcon (Falco peregrinus) perched
+   CALLOUT: The dose makes the [[poison]]
+- Never put brackets in HEADLINE, TYPE, NOTES or FIGURE, and keep the " | subject" part of a scene label outside the brackets.
+- 1 to 3 blanks per content slide, never more than 4.
+- Blank the payoff, not the scaffolding: definitions, key terms, the number that matters, the mechanism in a few words. Keep headings, the label that sets up a blank ("Toxicology:"), questions and prompts printed.
+- Each blank is 1 to 8 words, short enough to write in under 10 seconds. Blanks on scene or profile labels are 3 words or fewer (good for "name this organism" moments).
+- Title, roadmap, section, objectives and quiz slides get no blanks. Wrap-up points may be blanks so the class finishes them together.
+- About one CALLOUT in three can end on a blank for the big closing sentence.
+- Never blank a whole slide's content; students need printed anchors to follow along.
+- In fill-in mode, points with a blank are shown whole on the slide (not cut at a colon), so keep each such point to one short line.
+- DRAW: for a simple line diagram I build live on the board. Either name an image file ("DRAW: L01_levels_ladder.svg"), or describe the drawing in a few words ("DRAW: ladder from molecule to ecosystem"). The projector shows an empty framed panel there; my tablet shows the drawing or the description. A slide with DRAW gets no photo, so leave FIGURE off it. When you name a file, also write that SVG yourself (simple dark lines and short labels on a white background, a viewBox, 4:3 or wider) in its own code block after the outline, with the file name as its first line: <!-- L01_levels_ladder.svg -->. LectureFlow picks the drawings out of the same paste.
+- In the check before sending, also count the blanks per slide and their words.
+
+======================================================================
+9. CHECK BEFORE YOU SEND
 ======================================================================
 - Objectives = roadmap topics (before "Quick Quiz") = quiz questions = wrap-up points: same number, same order.
 - Every content slide has a CALLOUT of 12 words or fewer; about one in four is a cliffhanger, never two in a row.
@@ -10487,7 +11015,7 @@ LectureFlow searches the textbook first, then the web, for every FIGURE and ever
 - About 40 slides; the whole outline is in one code block, starting with "# <title>" and the Reading line.
 
 ======================================================================
-9. EXAMPLE (format only: a shortened lecture with placeholder page numbers)
+10. EXAMPLE (format only: a shortened lecture with placeholder page numbers)
 ======================================================================
 # Birds of Prey
 Reading: Example Textbook, pp. 45–52
@@ -10595,12 +11123,38 @@ Reading: Example Textbook, pp. 45–52
 /* code fences, chatter before the outline, and stray markdown removed */
 function cleanPastedOutline(text){
   let t = String(text || '').replace(/\r\n?/g, '\n');
-  const fence = t.match(/```[\w-]*\n([\s\S]*?)```/);
-  if (fence) t = fence[1];
+  // the outline's code block (a reply can also carry SVG drawings in their own blocks)
+  const fences = [...t.matchAll(/```[\w-]*\n([\s\S]*?)```/g)].map(m => m[1]);
+  const fence = fences.find(f => /^\s*#\s+\S/m.test(f) && !/^\s*<svg/i.test(f)) || fences.find(f => !/<svg[\s>]/i.test(f));
+  if (fence) t = fence;
+  t = t.replace(/<svg[\s\S]*?<\/svg>/gi, '');
   t = t.replace(/^```.*$/gm, '');
   const h = t.search(/^#\s+\S/m);
   if (h > 0) t = t.slice(h);
   return t.trim();
+}
+/* SVG drawings pasted with a fill-in outline (each in its own code block, named
+   by a <!-- file.svg --> comment or the line just before the block) */
+function harvestPastedSvgs(text){
+  const t = String(text || '').replace(/\r\n?/g, '\n');
+  const got = [];
+  const re = /(?:^|\n)([^\n]*)\n```[\w-]*\n([\s\S]*?)```/g;
+  let m;
+  while ((m = re.exec(t))){
+    const body = m[2];
+    const svg = (body.match(/<svg[\s\S]*<\/svg>/i) || [])[0];
+    if (!svg) continue;
+    const name = ((body.match(/<!--\s*([^\s<>]+\.svg)\s*-->/i) || [])[1])
+      || ((m[1].match(/([\w.\-]+\.svg)/i) || [])[1]);
+    if (!name) continue;
+    const vb = svg.match(/viewBox\s*=\s*["']\s*[\d.\-]+[\s,]+[\d.\-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+    const w = vb ? +vb[1] : +((svg.match(/\swidth\s*=\s*["']([\d.]+)/i) || [])[1] || 800);
+    const h = vb ? +vb[2] : +((svg.match(/\sheight\s*=\s*["']([\d.]+)/i) || [])[1] || 600);
+    drawFiles.set(drawBase(name), { name, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), w: w || 800, h: h || 600 });
+    got.push(name);
+  }
+  if (got.length) updateDrawCount();
+  return got;
 }
 /* "Reading: Biology 2e, pp. 45–62" → { book, from, to } when that book is in the library */
 async function outlineReading(text){
@@ -10618,6 +11172,9 @@ async function buildPastedLecture(text, { courseLink = null, fill = false } = {}
   const clean = cleanPastedOutline(text);
   const deck = parseOutline(clean.replace(/^\s*reading\s*:.*$/gim, ''));
   if (!deck.slides.length) return null;
+  harvestPastedSvgs(text);
+  applyDraws(deck);
+  if (deck.fillIn) editorFillView = 'presenter';
   // written to the lecture recipe (objectives, roadmap, topics): finish it like a planned lecture
   const planned = deck.slides.some(s => s.type === 'roadmap') && deck.slides.some(s => s.type === 'section')
     && deck.slides.some(s => /objective/i.test(s.headline || ''));
@@ -10635,7 +11192,12 @@ async function buildPastedLecture(text, { courseLink = null, fill = false } = {}
   if (courseLink){ pendingCourseLink = courseLink; courseLinkBuiltDeck(deck); }
   openDeck(deck);
   if (planned) addRoadmapRecaps();
-  toast(`Built ${state.deck.slides.length} slides${rd && !rd.inLibrary ? ` (add “${rd.book}” in 📚 Textbook figures to link its pages)` : ''}`, 7000);
+  const fillNote = deck.fillIn ? (() => {
+    const w = fillChecks(state.deck).filter(c => c.level === 'warn').length;
+    const blanks = state.deck.slides.reduce((n, s) => n + fillWrites(s).length, 0);
+    return ` in fill-in mode: ${blanks} blank${blanks === 1 ? '' : 's'}` + (w ? `, ${w} warning${w === 1 ? '' : 's'} in ✓ Check` : '');
+  })() : '';
+  toast(`Built ${state.deck.slides.length} slides${fillNote}${rd && !rd.inLibrary ? ` (add “${rd.book}” in 📚 Textbook figures to link its pages)` : ''}`, 8000);
   if (fill){
     openFillFigures();
     if ($('#fill-modal').open) fillAuto();
@@ -11448,6 +12010,17 @@ function wireUI(){
   document.addEventListener('click', () => dd.classList.remove('open'));
   $('#export-drive').addEventListener('click', () => { dd.classList.remove('open'); driveSaveDeck(); });
   $('#export-pptx').addEventListener('click', () => { dd.classList.remove('open'); exportPPTX(); });
+  // fill-in versions
+  [['#exf-proj-pptx', 'projPptx'], ['#exf-proj-pdf', 'projPdf'], ['#exf-pres', 'pres'], ['#exf-guided', 'guided'], ['#exf-full', 'full']]
+    .forEach(([id, key]) => $(id).addEventListener('click', () => { dd.classList.remove('open'); exportFill(key); }));
+  $('#exf-zip').addEventListener('click', () => { dd.classList.remove('open'); exportFillAll(); });
+  $('#fill-view').addEventListener('change', e => { editorFillView = e.target.value; renderEditor(); renderRail(); });
+  $('#fill-proj').addEventListener('change', e => { checkpoint(); state.deck.projectorTheme = e.target.value; refreshAll(); });
+  $('#fill-pres').addEventListener('change', e => { checkpoint(); state.deck.presenterStyle = e.target.value; refreshAll(); });
+  $('#fill-draws').addEventListener('click', () => pickDrawFiles('deck'));
+  $('#btn-outline-draws').addEventListener('click', () => pickDrawFiles('pending'));
+  $('#paste-draws').addEventListener('click', () => pickDrawFiles('pending'));
+  $('#file-draws').addEventListener('change', e => onDrawFilesPicked(e.target.files));
   $('#export-pdf').addEventListener('click', () => { dd.classList.remove('open'); exportPDF(); });
   $('#export-pdf-file').addEventListener('click', () => { dd.classList.remove('open'); exportSlidesPDF(); });
   $('#export-html').addEventListener('click', () => { dd.classList.remove('open'); exportHTML(); });
