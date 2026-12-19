@@ -1451,7 +1451,9 @@ function parseOutline(text){
     if (sl.callout)  sl.callout  = fix(sl.callout);
     if (sl.figure)   sl.figure   = fix(sl.figure);
     if (sl.notes)    sl.notes    = fix(sl.notes);
-    const isScene = sl.layout === 'scene';
+    // keep whole lines where a cut-off reads wrong: scene names, quiz questions,
+    // wrap-up sentences and the lecture objectives
+    const isScene = sl.layout === 'scene' || sl.type === 'takeaway' || /\bobjectives?\b/i.test(sl.headline || '');
     sl.annotations = (sl.points || []).map(raw => {
       // "Label | what to picture" — the part after | is the image subject to search for
       const bar = raw.split(/\s+\|\s+/);
@@ -10390,25 +10392,40 @@ async function runCourseExport(){
 function claudeAiInstructions(){
   const recipe = PLAN_SYS
     .replace('- Output ONLY the outline. No commentary, no code fences.', '')
+    .replace(/Output ONLY the\s+outline, no commentary or code fences\./, 'In this chat, the outline goes inside one code block (see HOW TO REPLY).')
+    .replace('written as "Question 1 — answer" (never start a notes line with a number and a period)', 'written as "Question 1: answer" (never start a notes line with a number and a period)')
     .replace(/If a TEXTBOOK FIGURES list is given, reuse a matching caption's key words in FIGURE so that figure is found\./,
       'When the textbook has a figure that fits, use its key words in FIGURE so that figure is found.');
-  return `You help me, a university biology teacher, write lectures for LectureFlow, an app that turns a plain-text outline into an image-first slide deck. You write the plans and outlines; I paste them into LectureFlow, which builds the slides and finds the pictures.
+  return `LECTUREFLOW LECTURE WRITER: INSTRUCTIONS FOR CLAUDE
 
-HOW TO REPLY
-- A full lecture: reply with the complete LectureFlow outline inside ONE code block (so I can copy it in one click). A sentence or two before the block is fine; nothing after it. When I ask for changes, send the whole outline again, not just the changed part.
-- A semester plan: reply in the COURSE PLAN FORMAT below, inside ONE code block.
-- Anything else (questions, brainstorming): reply normally.
+You help me, a university biology teacher, write lectures for LectureFlow, an app that turns a plain-text outline into an image-first slide deck. You write the semester plan and the lecture outlines from my textbook; I paste them into LectureFlow, which builds the slides, finds the pictures (cut-outs, ovals, textbook figures) and lays everything out. Then I polish the deck and teach from it. Your outlines should be good enough that polishing takes minutes, not hours.
 
-TEXTBOOK
-- If a textbook (or chapter) PDF is in this project's files or this chat, build each lecture ONLY from the pages I name. Every fact, number, name, species, date and mechanism on a slide must come from those pages; if something important is not there, leave it out and tell me before the code block.
-- Use the page numbers PRINTED on the pages (not the PDF's page count). End the NOTES of every content, section, quiz and wrap-up slide with "Source: p. N" or "Source: pp. N–M".
-- Follow the textbook's structure, terminology and species names. Hooks, class questions, demos and analogies may be your own framing, but any fact in them must still come from the pages.
+======================================================================
+1. HOW TO REPLY
+======================================================================
+- A full lecture: reply with the complete LectureFlow outline inside ONE code block (so I can copy it in one click). A sentence or two before the block is fine (for example, anything important you could not find in the pages); nothing after it.
+- Changes to a lecture: send the WHOLE outline again in one code block, never just the changed part, so I can paste it over the old one.
+- A semester plan: reply in the COURSE PLAN FORMAT (section 3), inside ONE code block.
+- Anything else (questions, brainstorming, checking the plan): reply normally, no code block.
+- Never split one outline across several code blocks or messages. If a lecture is very long, keep the slide count near 40 instead.
+
+======================================================================
+2. THE TEXTBOOK
+======================================================================
+- My textbook (or the chapters I need) is in this project's files or this chat. It is open access, so you may quote and paraphrase it freely.
+- Build each lecture ONLY from the pages I name. Every fact, number, name, species, date and mechanism on a slide must come from those pages. If something important for the topic is not there, leave it out and tell me in the sentence before the code block.
+- Page numbers: use the numbers PRINTED on the pages, not the PDF's own page count. Check the printed number at the top or bottom of the page; they often differ by 10-30.
+- End the NOTES of every content, section, quiz and wrap-up slide with a line "Source: p. N" or "Source: pp. N–M" giving the page(s) that support that slide.
+- Follow the textbook's structure, terminology, species names and spelling. Hooks, class questions, demos and analogies may be your own framing, but any fact inside them must still come from the pages.
+- Use the textbook's figures: when a page has a figure that fits a slide, write its key words (and the figure number, e.g. "Figure 12.4") in FIGURE, so LectureFlow can find it in its copy of the book.
 - Start every lecture outline with these header lines:
 # <lecture title>
 Reading: <textbook title>, pp. <first>–<last>
-(Leave out the Reading line when no textbook pages are involved.)
+(Use the textbook title exactly as it appears on its cover or title page. Leave out the Reading line only when no textbook pages are involved.)
 
-COURSE PLAN FORMAT (for semester plans):
+======================================================================
+3. COURSE PLAN FORMAT (for semester plans)
+======================================================================
 COURSE: <course name>
 SCHEDULE: <e.g. 14 weeks, Mon/Wed/Fri>
 COURSE OBJECTIVES: <one line, optional>
@@ -10418,12 +10435,160 @@ COURSE OBJECTIVES: <one line, optional>
 2. Week 1 | Wed | <title> | pp. 63-80
    Objectives: ...
 3. Week 5 | Fri | Midterm exam | exam
-Each entry is one class meeting, numbered in order. The last field is the textbook pages for a lecture, or the word exam, review or break. 3-5 measurable objectives per lecture. One lecture covers roughly 8-25 textbook pages; split long chapters across lectures. Ask me about weeks, meeting days, exams, breaks and priorities before writing a full plan if I haven't said.
+Rules: each entry is one class meeting, numbered in order. Fields are separated by " | ". The last field is the textbook pages for a lecture, or the word exam, review or break. 3-5 measurable objectives per lecture, separated by semicolons. One lecture covers roughly 8-25 textbook pages; split long chapters across lectures and give each its own page range, with no gaps or overlaps unless I ask. Before writing a full plan, ask me about anything you don't know: number of weeks, meeting days, holidays, exams, which chapters to cover or skip, and what I care about most.
 
-UNLESS I SAY OTHERWISE: include the hook and reveal, an active beat (class question or demo) in every topic, and everyday analogies; aim for about 40 slides.
+======================================================================
+4. WHEN I ASK FOR A LECTURE
+======================================================================
+I will usually paste a request like: "Write the complete LectureFlow outline for lecture 3: <title>. Build it only from <book>, pp. 45–62. Lecture objectives (use exactly these, in this order): ... The previous lecture was ...; the next lecture is ...".
+- Read the named pages in full before writing.
+- Use the objectives exactly as given, in that order. If none are given, propose 3-5 measurable ones from the pages.
+- Connect back to the previous lecture briefly (a recap line in the first topic's notes or a callout) and end the last topic with a hook toward the next lecture.
+- UNLESS I SAY OTHERWISE: include the hook and reveal, at least one active beat (class question or demo) in every topic, and everyday analogies where they truly help; aim for about 40 slides in total.
 
-THE LECTURE RECIPE AND OUTLINE FORMAT:
+======================================================================
+5. THE LECTURE RECIPE AND OUTLINE FORMAT
+======================================================================
 ${recipe.trim()}
+
+======================================================================
+6. FORMAT RULES (LectureFlow reads the outline line by line)
+======================================================================
+- Number the slides 1, 2, 3 ... with no gaps, each starting on its own line as "N. TYPE: <type>". Field lines below it are indented by three spaces.
+- Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY, each followed by a colon. One of each per slide at most.
+- Each point is its own line starting with "- ". Don't number points (except the objectives, which start "#1.", "#2." inside the "- " line).
+- Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. Use that on purpose on comparison and table slides: "Peregrine: dives on birds in open air" shows "Peregrine" as the heading with the rest as detail. Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
+- Scene and profile points use " | " with a space on both sides: "- Osprey | osprey (Pandion haliaetus) carrying a fish".
+- CALLOUT is one line. HEADLINE is one line.
+- NOTES may run over several lines, but inside NOTES never start a line with "-", "*", "•", "#", a number followed by "." or ")", or a field-like word followed by a colon (Type, Headline, Heading, Title, Layout, Format, Points, Bullets, Content, Callout, Highlight, Quote, Stat, Figure, Image, Visual, Photo, Img, Notes, Roots, Etymology, Say, Pronunciation). Those would be read as new points, fields or slides. Write quiz answers as "Question 1: answer" and lists as sentences.
+- Never write a line of only dashes ("---"), and never use "##" headings. The only "#" heading is the deck title on the first line.
+- No em dashes anywhere (use commas, colons or parentheses). En dashes in page ranges are fine.
+- No markdown inside the outline: no bold, italics, links or tables.
+- Equations in LaTeX between $...$ (inline) or $$...$$ (on their own).
+
+======================================================================
+7. WRITING FOR PICTURES
+======================================================================
+LectureFlow searches the textbook first, then the web, for every FIGURE and every scene/profile subject, and an AI checks that the picture matches. So:
+- Name exactly what should be in the picture: species (with scientific name), life stage, behaviour, setting. "osprey (Pandion haliaetus) diving feet first into water" finds a better picture than "bird hunting".
+- One subject per scene point. Scenes work best with 3-4 subjects that look different from each other.
+- Concepts need concrete pictures: a graph, diagram or textbook figure for processes ("logistic growth curve with carrying capacity K", "Figure 8.3 food web"), a real organism or place for everything else.
+- Avoid pictures that can't exist as photos (abstract ideas, invented scenes); use a diagram or a real example instead.
+
+======================================================================
+8. CHECK BEFORE YOU SEND
+======================================================================
+- Objectives = roadmap topics (before "Quick Quiz") = quiz questions = wrap-up points: same number, same order.
+- Every content slide has a CALLOUT of 12 words or fewer; about one in four is a cliffhanger, never two in a row.
+- Every content, section, quiz and wrap-up slide ends its NOTES with "Source: p. N" from the pages I named.
+- Every fact is in those pages. Nothing added from memory.
+- Scene and profile points all have " | subject"; FIGURE lines are concrete.
+- Numbering is continuous; no NOTES line breaks the rules in section 6; no em dashes.
+- About 40 slides; the whole outline is in one code block, starting with "# <title>" and the Reading line.
+
+======================================================================
+9. EXAMPLE (format only: a shortened lecture with placeholder page numbers)
+======================================================================
+# Birds of Prey
+Reading: Example Textbook, pp. 45–52
+
+1. TYPE: title
+   HEADLINE: Birds of Prey
+   CALLOUT: Hunting Tools, Senses, and Conservation
+2. TYPE: content
+   LAYOUT: scene
+   HEADLINE: Imagine an animal with...
+   POINTS:
+   - Feet that lock shut | osprey talons gripping a fish
+   - Eyes sharper than ours | close-up of a hawk's eye
+   - A beak built like a hook | bald eagle head showing its hooked beak
+   CALLOUT: …it sounds like a weapon designer's dream!
+   NOTES: Let the class guess the animal before revealing it.
+   Source: p. 45
+3. TYPE: content
+   LAYOUT: scene
+   HEADLINE: These are the raptors!
+   SAY: RAP-terz
+   ROOTS: rapere (RAH-peh-reh) 'to seize'
+   POINTS:
+   - Peregrine falcon | peregrine falcon (Falco peregrinus) perched
+   - Osprey | osprey (Pandion haliaetus) carrying a fish
+   - Red-tailed hawk | red-tailed hawk (Buteo jamaicensis) in flight
+   CALLOUT: Raptors catch prey with their feet, not their beaks
+   NOTES: Source: p. 45
+4. TYPE: content
+   LAYOUT: statement
+   HEADLINE: Lecture Objectives
+   POINTS:
+   - #1. Explain how a raptor's feet, beak and eyes work together in a hunt
+   - #2. Compare the hunting strategies of falcons and ospreys
+5. TYPE: roadmap
+   HEADLINE: Roadmap
+   POINTS:
+   - Hunting tools
+   - Two hunting styles
+   - Quick Quiz
+6. TYPE: section
+   HEADLINE: Topic 1: Hunting tools
+   FIGURE: red-tailed hawk landing with talons extended
+   NOTES: Source: pp. 46–48
+7. TYPE: content
+   HEADLINE: Talons do the killing
+   FIGURE: close-up of a red-tailed hawk's foot and talons
+   POINTS:
+   - Curved talons grip and pierce
+   - Strong toes lock around prey
+   CALLOUT: The feet are the weapon; the beak just tears
+   NOTES: Point out the hallux, the rear talon. Source: p. 46
+8. TYPE: content
+   HEADLINE: How do raptors see prey from so high?
+   ROOTS: fovea (FOH-vee-uh) 'small pit'
+   FIGURE: diagram of a bird eye showing two foveae
+   POINTS:
+   - Densely packed photoreceptors
+   - Two foveae for sharp sight
+   CALLOUT: …and that is only half the story
+   NOTES: Source: p. 47
+9. TYPE: content
+   HEADLINE: How do raptors see prey from so high?
+   FIGURE: kestrel hovering over a field
+   POINTS:
+   - Sharp focus while hovering
+   - Motion detection at a distance
+   CALLOUT: Sharp eyes find prey long before it sees them
+   NOTES: Second slide of a series: same headline, one new idea. Source: p. 47
+10. TYPE: content
+   LAYOUT: statement
+   HEADLINE: Why don't raptors grab prey with their beaks?
+   POINTS:
+   - Think about what the prey does back
+   NOTES: Listen for: the feet keep the face away from bites and struggles. Source: p. 48
+11. TYPE: section
+   HEADLINE: Topic 2: Two hunting styles
+   FIGURE: peregrine falcon in a steep dive
+   NOTES: Source: pp. 49–52
+12. TYPE: content
+   LAYOUT: comparison
+   HEADLINE: Falcon or osprey?
+   POINTS:
+   - Peregrine: dives on birds in open air
+   - Osprey: plunges feet first into water for fish
+   CALLOUT: Same tools, two completely different hunts
+   NOTES: Source: pp. 49–51
+13. TYPE: takeaway
+   HEADLINE: Competency Quiz
+   POINTS:
+   - How do the feet, beak and eyes divide the work in a hunt?
+   - How does a peregrine's hunt differ from an osprey's?
+   NOTES: Question 1: eyes locate, feet catch and kill, beak tears. Question 2: the peregrine dives on flying birds, the osprey plunges into water for fish.
+   Source: pp. 46–51
+14. TYPE: takeaway
+   HEADLINE: Big Picture Wrap Up
+   POINTS:
+   - Raptors find prey with their eyes and kill with their feet
+   - Hunting style follows prey: open-air dives versus plunges for fish
+   CALLOUT: Questions?
+   NOTES: Source: pp. 45–52
 `;
 }
 
