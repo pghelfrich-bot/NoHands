@@ -685,3 +685,5 @@ dialog.modal:not([open]){display:none}
 #tab-background{overflow-y:auto}
 #tab-background #bg-results{flex:none;overflow:visible;padding-bottom:6px}
 #tab-background .bg-opts-head{margin:14px 14px 2px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-dim);font-weight:650}
+
+.brand-ver{margin-left:8px;font-size:11px;color:var(--ink-dim);font-weight:400}

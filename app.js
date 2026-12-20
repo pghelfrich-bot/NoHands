@@ -1,3 +1,4 @@
+const APP_VERSION = '2026-12-20d';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -12177,7 +12178,7 @@ function cornerFloodCutout(src, tol = 38){
 /* Wikimedia only serves thumbnails at its standard widths (an 800px thumb is refused with
    a 400), and rate-limits full-size originals. So for a Wikimedia link try standard-width
    thumbnails first, then the original. Other links are tried as given. */
-const WIKI_WIDTHS = [960, 1280, 500];
+const WIKI_WIDTHS = [960, 500, 1280];
 function bundleUrlCandidates(url){
   const m = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/([^/]+)\/(?:thumb\/)?([0-9a-f])\/([0-9a-f]{2})\/([^/?#]+)/i.exec(url || '');
   if (!m) return [url];
@@ -12211,18 +12212,29 @@ function cutoutIsPale(src){
     img.src = src;
   });
 }
-/* fetch a picture into a data: URL, directly and then through the image proxy */
+/* fetch a picture into a data: URL. Wikimedia: a refused width (400/404) moves on to the
+   next width; "too many requests" (429) waits and tries the same link again, so a busy
+   moment doesn't turn into a burst of extra requests. Other sites: direct, then the proxy. */
+async function urlToDataURL(u){
+  const res = await fetch(u);
+  if (!res.ok){ const e = new Error('http ' + res.status); e.status = res.status; throw e; }
+  const blob = await res.blob();
+  if (!/^image\//.test(blob.type) && blob.size < 2000) throw new Error('not an image');
+  const raw = await blobToDataURL(blob);
+  try { return await shrinkImage(raw); } catch (e){ return raw; }
+}
 async function fetchBundlePicture(url, outFmt){
+  const proxy = u => 'https://images.weserv.nl/?url=' + encodeURIComponent(u.replace(/^https?:\/\//i, '')) + outFmt;
+  const wiki = /upload\.wikimedia\.org/i.test(url);
   for (const u of bundleUrlCandidates(url)){
-    for (let attempt = 0; attempt < 2; attempt++){
-      const direct = { src: u };
-      await embedImage(direct);
-      if (direct.src.startsWith('data:')) return direct.src;
-      const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(u.replace(/^https?:\/\//i, '')) + outFmt };
-      await embedImage(viaProxy);
-      if (viaProxy.src.startsWith('data:')) return viaProxy.src;
-      if (!/wikimedia\.org/i.test(u)) break;
-      await sleepMs(1200);   // Wikimedia may be rate-limiting: wait once, then retry
+    for (let attempt = 0; attempt < 4; attempt++){
+      try { return await urlToDataURL(u); }
+      catch (e){
+        if (e.status === 429 && wiki){ await sleepMs(2500 * (attempt + 1)); continue; }
+        if (wiki && (e.status === 400 || e.status === 404)) break;   // that width isn't offered: next one
+        try { return await urlToDataURL(proxy(u)); } catch (e2){}
+        break;
+      }
     }
   }
   return null;
@@ -12638,7 +12650,10 @@ async function importLectureBundle(file){
   if (d.slides.some(x => x.bundleRoadmap)) d.slides = d.slides.filter(x => !x.recap);
   let placed = 0, failed = 0;
   const credits = {};
+  let assetN = 0;
   for (const a of parsed.assets){
+    if (/^https?:/i.test(a.src || '')) toast(`Loading pictures… ${++assetN}`, 2500);
+    if (/upload\.wikimedia\.org/i.test(a.src || '')) await sleepMs(250);
     const s = bySrc(a.slide);
     if (!s){ failed++; continue; }
     if (!s.bundle) s.bundle = { zones: {}, placement: '', visuals: {} };
@@ -12658,7 +12673,7 @@ async function importLectureBundle(file){
   refreshAll();
   await saveDeckNow();
   toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
-    + (failed ? `, ${failed} could not be placed` : '') + (d.fillIn ? ' (fill-in mode)' : ''), 9000);
+    + (failed ? `, ${failed} could not be placed (see each slide's speaker notes)` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
   return d;
 }
 
@@ -14522,3 +14537,6 @@ async function init(){
 }
 
 init();
+
+/* show which version is running (next to the LectureFlow name) */
+(() => { const v = document.getElementById('brand-ver'); if (v) v.textContent = 'v' + APP_VERSION; })();
