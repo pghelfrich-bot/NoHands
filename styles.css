@@ -676,3 +676,9 @@ dialog.modal:not([open]){display:none}
 #fill-bar select{margin-left:4px}
 #fill-bar .fb-hint{font-size:12px}
 .paste-draws-row{margin:6px 0 2px}
+
+/* background tab: search and results at the top; the whole tab scrolls, so the
+   results are never squeezed to nothing by the style settings below them */
+#tab-background{overflow-y:auto}
+#tab-background #bg-results{flex:none;overflow:visible;padding-bottom:6px}
+#tab-background .bg-opts-head{margin:14px 14px 2px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-dim);font-weight:650}
