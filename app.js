@@ -200,6 +200,10 @@ const SLIDE_CSS = `
 /* board-notes layout (fill-in decks): full-width lines with room to write */
 .slide .lf-ann.lf-notes-pt{line-height:1.6;font-weight:600;padding-left:24px}
 .slide .lf-ann.lf-notes-pt::before{position:absolute;left:0;top:.72em;width:12px;height:12px;margin:0;border-radius:50%}
+/* whole-point annotations: open writing space on the projector (no rule, bullet or box) */
+.slide.fv-projector .lf-annot::before{visibility:hidden}
+.slide .lf-annot .lf-fill{padding:0 !important;border-bottom-color:transparent !important}
+.slide.fv-projector .lf-annot.lf-chip,.slide.fv-projector .lf-annot.lf-anncard{background:transparent !important;box-shadow:none !important;border-color:transparent !important}
 .slide .lf-ann.lf-take-row{padding-left:46px}
 .slide .lf-ann.lf-take-row::before{content:attr(data-num);width:30px;height:30px;top:.18em;font-size:16px;line-height:30px;text-align:center;color:#fff;font-weight:700;background:var(--lf-accent)}
 .slide .lf-board-bottom{font-weight:600;line-height:1.6;padding-top:14px;border-top:3px solid var(--lf-accent)}
@@ -480,8 +484,15 @@ function hasFill(t){ return typeof t === 'string' && /\[\[[\s\S]*?\]\]/.test(t);
 /* fill-in text shown in full (brackets dropped) */
 function stripFill(t){ return typeof t === 'string' ? t.replace(FILL_RE, '$1').replace(/\[\[|\]\]/g, '') : t; }
 /* plain text for a view: the projector/handout get a sized blank instead of the words */
+/* a whole point inside [[ ]]: an annotation written on the board (open space on
+   the projector), not a blank inside a printed line */
+function isAnnotation(t){
+  return typeof t === 'string' && /^\s*\[\[(?:(?!\]\])[\s\S])*\]\]\s*$/.test(t);
+}
+function isAnnotationPoint(a){ return !!a && isAnnotation((a.full && a.full.trim()) ? a.full : a.text); }
 function fillPlain(t, view){
   if (typeof t !== 'string') return t;
+  if (view === 'projector' && isAnnotation(t)) return '';
   if (view !== 'projector') return stripFill(t);
   return t.replace(FILL_RE, (m, inner) => '_'.repeat(Math.max(4, Math.round(inner.length * 1.4))));
 }
@@ -3485,9 +3496,14 @@ function contentLayout(slide){
     // write; a drawing or photo framed on the right; the closing line along the bottom
     out.annStyle = 'list'; out.annDetail = false; out.board = true;
     const fig = slide.images.length > 0 || !!(slide.figure && slide.figure.trim());
-    const W = fig ? 660 : 1120;
-    out.wantFigure = fig;
-    out.figZones = [{ x: 780, y: 168, w: 420, h: slide.callout ? 392 : 460 }];
+    // every point an annotation: the figure takes about two-thirds of the slide,
+    // the writing space sits beside it (room to draw arrows onto the image)
+    const allAnnot = n > 0 && slide.annotations.every(isAnnotationPoint);
+    out.annotSide = allAnnot;
+    const W = allAnnot ? 330 : fig ? 660 : 1120;
+    out.wantFigure = fig || allAnnot;
+    out.figZones = allAnnot ? [{ x: 64, y: 160, w: 790, h: slide.callout ? 410 : 480 }]
+      : [{ x: 780, y: 168, w: 420, h: slide.callout ? 392 : 460 }];
     out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 42, 28) };
     const top = (slide.roots || slide.say) ? 212 : 172, bottom = slide.callout ? 566 : 650;
     const hOf = (a, fs) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((W - 24) / (fs * 0.58)))) * fs * 1.6;
@@ -3497,7 +3513,8 @@ function contentLayout(slide){
       if (top + tot <= bottom) break;
     }
     let y = top;
-    out.anns = slide.annotations.map(a => { const r = { x: 80, y: Math.round(y), w: W, fs }; y += hOf(a, fs) + fs * 0.8; return r; });
+    const ax = allAnnot ? 890 : 80;
+    out.anns = slide.annotations.map(a => { const r = { x: ax, y: Math.round(y), w: W, fs }; y += hOf(a, fs) + fs * 0.8; return r; });
     if (slide.callout){
       const cfs = fillLen(slide.callout) > 70 ? 24 : 28;
       out.callout = { x: 80, y: 590, w: 1120, fs: cfs, board: true };
@@ -4088,6 +4105,7 @@ function renderAnnBox(root, slide, a, i, def, opts, showDetail = true, cardNum =
     + (a.bg ? `background-color:${a.bg};` + (cardNum ? '' : 'padding:10px 14px;border-radius:10px;') : ''));
   node.dataset.id = a.id;
   node.dataset.sel = 'ann:' + a.id;
+  if (isAnnotationPoint(a)) node.classList.add('lf-annot');
   if (cardNum) node.appendChild(el('div', 'lf-ann-num', '', String(cardNum)));
   // truncate mode: render the chip label as clickable words for click-to-cut
   if (opts && opts.editor && truncateMode && useFull && isAutoChip){
@@ -9607,7 +9625,8 @@ async function exportPPTX(opts = {}){
                 addLine(sl, A.x, A.y, Tg.x, Tg.y, { color: arrowC, width: 2, arrow: true });
               }
             } else {
-              // list — accent bar + text
+              // list — accent bar + text (a whole-point annotation is open space on the projector)
+              if (isAnnotationPoint(a) && fv === 'projector') return;
               sl.addShape('rect', { x: I(x), y: I(y), w: I(22), h: I(3), fill: { color: acc } });
               const labelH = estimateAnnH(a.text);
               T(a.text, { x: I(x - 2), y: I(y + 8), w: I(w + 6), h: I(labelH), fontSize: pt(fs), bold: true, valign: 'top', align: a.align, ...colorOpts(a) });
@@ -11147,6 +11166,8 @@ Projector theme: light
 - About one CALLOUT in three can end on a blank for the big closing sentence.
 - Never blank a whole slide's content; students need printed anchors to follow along.
 - In fill-in mode, points with a blank are shown whole on the slide (not cut at a colon), so keep each such point to one short line.
+- Prefer whole-point annotations: put an ENTIRE point inside the brackets ("- [[raptor = bird of prey]]", "- [[DDT → thin eggshells]]"). The projector leaves open writing space there (no line, bullet or box) and my tablet shows the text in gold. Use 2 or 3 per slide, as short board phrases (symbols like = and → are fine), next to a figure, table or photo. When every point on a slide is an annotation, the figure gets about two-thirds of the slide and the writing space sits beside it, so I can draw arrows onto the image. In NOTES, say where each annotation goes (for example "write 'DDT → thin eggshells' beside the eggshell, arrow to the shell").
+- Partial blanks inside a printed line ("Lead: [[97%]] from people") still work; use them for single key words and numbers.
 - DRAW: for a simple line diagram I build live on the board. Either name an image file ("DRAW: L01_levels_ladder.svg"), or describe the drawing in a few words ("DRAW: ladder from molecule to ecosystem"). The projector shows an empty framed panel there; my tablet shows the drawing or the description. A slide with DRAW gets no photo, so leave FIGURE off it. When you name a file, also write that SVG yourself (simple dark lines and short labels on a white background, a viewBox, 4:3 or wider) in its own code block after the outline, with the file name as its first line: <!-- L01_levels_ladder.svg -->. LectureFlow picks the drawings out of the same paste.
 - In the check before sending, also count the blanks per slide and their words.
 
