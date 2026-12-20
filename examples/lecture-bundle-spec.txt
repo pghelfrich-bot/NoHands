@@ -114,6 +114,28 @@ SECTION_HUB: step=2
   Insert a roadmap hub before this slide, highlighting stop 2 (step= is optional;
   hubs count up on their own).
 
+TEXT_BLOCKS:  (with POINT_PLACEMENT: spatial-blocks)
+  - id=TB_1, x=4%, y=24%, w=34%, h=17%, style=stat, accent=ochre, align=left,
+    headline="1969", body="Rene Truhaut coins the term", size=34pt, body_size=19pt
+  - id=TB_2, x=4%, y=44%, w=38%, h=16%, style=left-rule, accent=navy,
+    headline="Trace levels in biota", body="GC & AA spotted tiny residues",
+    size=23pt, body_size=19pt, click=2, pointer_to=VISUAL_1(15%, 48%)
+  (write each block on one line)
+  Each block is text set straight on the slide in its own box: no card, no fill.
+  style=open       bold headline over a regular body
+  style=left-rule  a thin accent-coloured rule down the left edge
+  style=stat       the headline as a big number or short phrase over a small label
+  style=step       "01  Title": the numerals in the accent colour ("01" alone works too)
+  style=strike     the headline crossed out, in muted ink
+  accent=navy (the slide's main ink), ochre (the theme accent), muted (grey)
+  size / body_size in pt; align=left | center | right; click=N
+  pointer_to=VISUAL_N(px%, py%): a thin line with a dot from the block's nearest
+    edge to that point on the picture; it appears with its block.
+  With spatial-blocks the POINTS are not drawn; they go into the speaker notes.
+  Quiz and wrap-up slides with blocks keep their dark look and follow the ZONES.
+  Fill-in: [[ ]] inside a block's headline or body becomes a blank on the
+  projector and handout versions, gold text on the presenter version.
+
 
 3. CLICK ORDER
 --------------
