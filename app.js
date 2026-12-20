@@ -126,7 +126,8 @@ const SLIDE_CSS = `
    where the tablet shows the words); only the ink changes */
 .slide .lf-hasfill{line-height:1.6 !important}
 .slide .lf-fill{border-bottom:2px solid transparent}
-.slide.fv-presenter .lf-fill{color:#8a5d00 !important}
+.slide.fv-presenter .lf-fill{color:#8a5d00 !important;border-bottom-color:rgba(138,93,0,.45)}
+.slide.fv-presenter.dark .lf-fill{border-bottom-color:rgba(242,193,78,.5)}
 .slide.fv-presenter.dark .lf-fill,.slide.fv-presenter .lf-chip:not(.lf-chip-light) .lf-fill{color:#f2c14e !important}
 .slide.fv-projector .lf-fill{color:transparent !important;-webkit-text-fill-color:transparent;text-shadow:none !important;border-bottom-color:rgba(23,37,47,.34)}
 .slide.fv-projector .lf-fill *{color:transparent !important;-webkit-text-fill-color:transparent;text-shadow:none !important}
@@ -139,9 +140,9 @@ const SLIDE_CSS = `
 .slide.fv-projector.fv-projlook.light .lf-chip .lf-fill{color:transparent !important}
 .slide .lf-draw{background:#ffffff;border:2px solid rgba(23,37,47,.28);border-radius:12px;overflow:hidden}
 .slide .lf-draw img{object-fit:contain !important;width:100%;height:100%}
-.slide .lf-draw-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:22px;
+.slide .lf-draw-text{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;
   text-align:center;font-style:italic;font-size:22px;line-height:1.4;color:#3b4a57}
-.slide .lf-draw-text b{display:block;font-style:normal;font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#8a5d00;margin-bottom:8px}
+.slide .lf-draw-text b{display:block;text-align:center;font-style:normal;font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#8a5d00;margin-bottom:8px}
 .slide.fv-projector .lf-draw{background:transparent;border-color:rgba(23,37,47,.3)}
 .slide.fv-projector.dark .lf-draw{border-color:rgba(255,255,255,.35)}
 .slide.light{color:#17252f}
@@ -196,6 +197,12 @@ const SLIDE_CSS = `
   background:rgba(10,18,28,.72);color:#fff;box-shadow:0 10px 24px rgba(6,14,24,.18)}
 .slide .lf-ann.lf-chip:not(.lf-takeaway-banner){width:fit-content;min-width:80px}
 .slide .lf-ann.lf-chip::before{display:none}
+/* board-notes layout (fill-in decks): full-width lines with room to write */
+.slide .lf-ann.lf-notes-pt{line-height:1.6;font-weight:600;padding-left:24px}
+.slide .lf-ann.lf-notes-pt::before{position:absolute;left:0;top:.72em;width:12px;height:12px;margin:0;border-radius:50%}
+.slide .lf-ann.lf-take-row{padding-left:46px}
+.slide .lf-ann.lf-take-row::before{content:attr(data-num);width:30px;height:30px;top:.18em;font-size:16px;line-height:30px;text-align:center;color:#fff;font-weight:700;background:var(--lf-accent)}
+.slide .lf-board-bottom{font-weight:600;line-height:1.6;padding-top:14px;border-top:3px solid var(--lf-accent)}
 .slide .lf-ann.lf-chip.lf-chip-light{background:#f6efe2;color:#23303d;box-shadow:0 10px 24px rgba(15,30,45,.10)}
 /* the slide's one big takeaway — a CALLOUT or the last point — as a wide bottom banner */
 .slide .lf-ann.lf-takeaway-banner{font-size:22px;font-weight:700;line-height:1.42;
@@ -488,7 +495,8 @@ function setMathContent(node, text){
     for (const m of text.matchAll(FILL_RE)){
       if (m.index > last) appendMathSegs(node, text.slice(last, m.index));
       // reserve ~1.4× the words' width: handwriting is bigger than type
-      const span = el('span', 'lf-fill', `padding-right:${(m[1].length * 0.2).toFixed(2)}em;`);
+      const pad = (m[1].length * 0.1).toFixed(2);
+      const span = el('span', 'lf-fill', `padding:0 ${pad}em;`);
       appendMathSegs(span, m[1]);
       node.appendChild(span);
       last = m.index + m[0].length;
@@ -844,12 +852,30 @@ function migrateDeck(d){
     if (!Array.isArray(s.annotations)) s.annotations = [];
     if (!Array.isArray(s.images)) s.images = [];
   }
+  if (d.fillIn && !d.boardNotes){
+    // fill-in decks built before the board-notes layout: move their plain content
+    // slides onto it, and refit their drawings to its frame
+    for (const s of d.slides) if (isBoardCandidate(s)){
+      s.layout = 'notes';
+      const z = contentLayout(s).figZones[0];
+      s.images.forEach(im => { if (im.draw || !im.cutout) Object.assign(im, fitRect(im.w || 4, im.h || 3, z)); });
+    }
+    // objectives-style lists show whole lines (they used to be cut at a comma)
+    for (const s of d.slides) if (/\b(objectives?|main points|key points|learning goals)\b/i.test(s.headline || ''))
+      s.annotations.forEach(a => { if (a.full && a.full.trim()) a.text = a.full.trim(); });
+    d.boardNotes = true;
+  }
   if (d.background === undefined) d.background = null;
   if (!d.frame) d.frame = false;
   if (!d.motion) d.motion = false;
   if (!d.arrows) d.arrows = 'none';
   if (!d.textScale) d.textScale = 1;
   return d;
+}
+/* content slides that read as board notes in a fill-in deck: no layout chosen,
+   or the automatic figure-with-labels one */
+function isBoardCandidate(s){
+  return s.type === 'content' && (!s.layout || s.layout === 'annotated');
 }
 function newDeck(){
   return { id: uid(), title:'', presenter:'', date:'', designNotes:'', accent:'indigo', slides:[], background:null, frame:true, motion:false, arrows:'none', textScale:1 };
@@ -1530,6 +1556,7 @@ function parseOutline(text){
   // brackets just disappear. HEADLINE, NOTES and FIGURE never take blanks.
   const fills = !!deck.fillIn;
   if (fills && !deck.projectorTheme) deck.projectorTheme = 'light';
+  if (fills){ deck.boardNotes = true; for (const sl of deck.slides) if (sl.type === 'content' && !sl.layout) sl.layout = 'notes'; }
   deck.fillWarnings = [];
   const unfill = (sl, key, label) => {
     if (typeof sl[key] === 'string' && /\[\[|\]\]/.test(sl[key])){
@@ -1552,7 +1579,7 @@ function parseOutline(text){
     if (sl.notes)    sl.notes    = fix(sl.notes);
     // keep whole lines where a cut-off reads wrong: scene names, quiz questions,
     // wrap-up sentences and the lecture objectives
-    const isScene = sl.layout === 'scene' || sl.type === 'takeaway' || sl.type === 'title' || /\bobjectives?\b/i.test(sl.headline || '');
+    const isScene = sl.layout === 'scene' || sl.type === 'takeaway' || sl.type === 'title' || /\b(objectives?|main points|key points|learning goals)\b/i.test(sl.headline || '');
     sl.annotations = (sl.points || []).map(raw => {
       // "Label | what to picture" — the part after | is the image subject to search for
       const bar = raw.split(/\s+\|\s+/);
@@ -3116,10 +3143,23 @@ function annDisplayText(a){
   return (a.full && a.full.trim()) ? a.full : a.text;
 }
 // height of a filled "chip" label box that fits its text at the given width/font-size
+/* characters a line of text takes up on the slide, counting the extra room a
+   fill-in blank reserves (about 1.4× its words) */
+function fillLen(text){
+  const t = mathToPlainText(String(text || ''));
+  let extra = 0;
+  for (const m of t.matchAll(FILL_RE)) extra += m[1].length * 0.4 - 4;
+  return Math.max(1, t.length + extra);
+}
 function chipBoxH(text, w, fs, padY){
   const charsPerLine = Math.max(4, Math.floor(w / (fs * 0.56)));
-  const lines = Math.max(1, Math.ceil((mathToPlainText(text) || ' ').length / charsPerLine));
-  return lines * fs * 1.42 + padY * 2;
+  const lines = Math.max(1, Math.ceil(fillLen(text) / charsPerLine));
+  return lines * fs * (hasFill(text) ? 1.6 : 1.42) + padY * 2;
+}
+/* the width an auto-sized chip takes (aiming for about two lines), shared by the
+   layout and the renderer so stacked chips never overlap */
+function chipAutoW(text, fs, cap){
+  return Math.max(80, Math.min(Math.max(300, cap || 0), Math.round(fillLen(text) * fs * 0.3 + 40)));
 }
 function figRectOf(slide){
   if (!slide.images.length) return { ...FIGZONE };
@@ -3207,6 +3247,7 @@ const LAYOUTS = {
     { key: 'cinematic',  label: 'Cinematic',        needs: 'image' },
     { key: 'cards',      label: 'Annotated cards',   needs: 'image' },
     { key: 'figureRight',label: 'Figure right' },
+    { key: 'notes',      label: 'Board notes (fill-in)' },
     { key: 'figureLeft', label: 'Figure left' },
     { key: 'spotlight',  label: 'Spotlight' },
     { key: 'bandTop',    label: 'Image band' },
@@ -3388,7 +3429,7 @@ function contentLayout(slide){
       const colY = [colTop, colTop];
       for (const a of chipPts){
         const col = colY[0] <= colY[1] ? 0 : 1;
-        colY[col] += chipBoxH(annDisplayText(a), chipW, fs, 12) + gap;
+        colY[col] += chipBoxH(annDisplayText(a), chipAutoW(annDisplayText(a), fs, chipW) - 36, fs, 12) + gap;
       }
       if (Math.max(colY[0], colY[1]) - gap <= colBottom) break;
     }
@@ -3397,7 +3438,7 @@ function contentLayout(slide){
       if (i === bannerIdx) return { x: 80, y: 600, w: 1120, fs: 24, banner: true };
       const col = colY[0] <= colY[1] ? 0 : 1;
       const pos = { x: colX[col], y: colY[col], w: chipW, fs };
-      colY[col] += chipBoxH(annDisplayText(a), chipW, fs, 12) + gap;
+      colY[col] += chipBoxH(annDisplayText(a), chipAutoW(annDisplayText(a), fs, chipW) - 36, fs, 12) + gap;
       return pos;
     });
     if (slide.callout) out.callout = { x: 80, y: 600, w: 1120, fs: 24, banner: true };
@@ -3439,6 +3480,28 @@ function contentLayout(slide){
       return { x: p.x + wrap, y: p.y + wrap, w: ANN_W, fs: 20 };
     });
     if (slide.callout) out.callout = { x: 80, y: 540, w: 380, fs: 18 };
+  } else if (lay === 'notes'){
+    // board notes, for fill-in decks: each point a full, large line with room to
+    // write; a drawing or photo framed on the right; the closing line along the bottom
+    out.annStyle = 'list'; out.annDetail = false; out.board = true;
+    const fig = slide.images.length > 0 || !!(slide.figure && slide.figure.trim());
+    const W = fig ? 660 : 1120;
+    out.wantFigure = fig;
+    out.figZones = [{ x: 780, y: 168, w: 420, h: slide.callout ? 392 : 460 }];
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 42, 28) };
+    const top = (slide.roots || slide.say) ? 212 : 172, bottom = slide.callout ? 566 : 650;
+    const hOf = (a, fs) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((W - 24) / (fs * 0.58)))) * fs * 1.6;
+    let fs = 34;
+    for (; fs > 20; fs -= 2){
+      const tot = slide.annotations.reduce((t, a) => t + hOf(a, fs), 0) + Math.max(0, n - 1) * fs * 0.8;
+      if (top + tot <= bottom) break;
+    }
+    let y = top;
+    out.anns = slide.annotations.map(a => { const r = { x: 80, y: Math.round(y), w: W, fs }; y += hOf(a, fs) + fs * 0.8; return r; });
+    if (slide.callout){
+      const cfs = fillLen(slide.callout) > 70 ? 24 : 28;
+      out.callout = { x: 80, y: 590, w: 1120, fs: cfs, board: true };
+    }
   } else if (lay === 'figureLeft' || lay === 'figureRight'){
     const imgLeft = lay === 'figureLeft';
     out.figZones = [{ x: imgLeft ? 80 : 690, y: 168, w: 510, h: 472 }];
@@ -3484,7 +3547,7 @@ function contentLayout(slide){
     out.wantFigure = false; out.annStyle = 'list'; out.annDetail = false;
     out.headline = { x: 96, y: 150, w: 760, fs: fitHeadlineFS(head, 760, 52, 32) };
     const bottom = slide.callout ? 568 : 632;
-    out.anns = listPositions(Math.min(n, 4), 96, 332, 700, 14, bottom).map(r => ({ ...r, fs: 19 }));
+    out.anns = listPositions(Math.min(n, 6), 96, 332, 700, 14, bottom).map(r => ({ ...r, fs: n > 4 ? 18 : 19 }));
     if (slide.callout) out.callout = { x: 96, y: 590, w: 1000, fs: 19 };
   } else if (lay === 'quote'){
     out.wantFigure = false; out.annStyle = 'none'; out.bigQuote = true;
@@ -3504,6 +3567,9 @@ function contentLayout(slide){
     out.figZones = out.galleryZones;
     out.anns = out.galleryZones.map(z => ({ x: z.x + 10, y: z.y + z.h - 54, w: z.w - 20, fs: 17 }));
   }
+  // a bottom line with a blank in it needs to be big enough to write on
+  if (out.callout && !out.callout.banner && !out.callout.board && hasFill(slide.callout) && lay !== 'cinematic')
+    out.callout = { x: 80, y: Math.min(out.callout.y, 612), w: 1120, fs: 24, board: true };
   return out;
 }
 
@@ -3765,12 +3831,47 @@ function renderSection(root, slide, deck, pal, dark, opts){
     addFigHint(root, slide, { x: 900, y: 80, w: 300 });
 }
 
-function renderTakeawayChip(root, pal){
-  root.appendChild(el('div', 'lf-take-chip', `left:${640 - 84}px;top:118px;width:168px;
+function renderTakeawayChip(root, pal, top = 118){
+  root.appendChild(el('div', 'lf-take-chip', `left:${640 - 84}px;top:${top}px;width:168px;
     background:${pal.accent};`, 'Key takeaway'));
 }
 
+/* quiz / wrap-up with points: as numbered full-width lines (fill-in decks, or
+   whenever the cards along the bottom would be too cramped) */
+function takeawayRows(slide, deck){
+  const anns = slide.annotations || [];
+  if (!anns.length || slide.layout === 'takeawayQuote') return null;
+  const n = anns.length, gap = 24, w = Math.min(320, (1120 - (n - 1) * gap) / n), fs = n > 4 ? 17 : (n > 3 ? 18 : 19);
+  const cardH = Math.max(...anns.map(a => Math.ceil(fillLen(annDisplayText(a)) / Math.floor((w - 40) / (fs * 0.55))) * fs * 1.35 + 64));
+  const cramped = (n > 3 ? 532 : 552) + cardH > 690;
+  if (!deck.fillIn && !cramped) return null;
+  const top = 200, bottom = slide.callout ? 600 : 664, W = 1040;
+  const hOf = (a, f) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((W - 60) / (f * 0.58)))) * f * 1.6;
+  let f = 30;
+  for (; f > 18; f -= 2){
+    const tot = anns.reduce((t, a) => t + hOf(a, f), 0) + (n - 1) * f * 0.7;
+    if (top + tot <= bottom) break;
+  }
+  let y = top;
+  return anns.map(a => { const r = { x: 120, y: Math.round(y), w: W, fs: f }; y += hOf(a, f) + f * 0.7; return r; });
+}
 function renderTakeaway(root, slide, deck, pal, dark, opts){
+  const rows = takeawayRows(slide, deck);
+  if (rows){
+    renderTakeawayChip(root, pal, 50);
+    const txt = slide.headline || 'Key takeaways';
+    appendBox(root, withSerif(mkBox(slide, 'headline', { x: 150, y: 100, w: 980, fs: fitHeadlineFS(txt, 980, 46, 30), z: 5 },
+      txt, 'font-weight:600;line-height:1.15;text-align:center;', opts)));
+    slide.annotations.forEach((a, i) => {
+      renderAnnBox(root, slide, a, i, rows[i], opts, false, 0, 'lf-notes-pt lf-take-row', true);
+      const node = root.lastElementChild;
+      if (node) node.dataset.num = i + 1;
+    });
+    if (slide.callout)
+      appendBox(root, mkBox(slide, 'callout', { x: 120, y: 616, w: 1040, fs: 24, z: 5 }, slide.callout,
+        'font-style:italic;opacity:.8;text-align:center;', { ...opts, editKey: 'callout' }));
+    return;
+  }
   renderTakeawayChip(root, pal);
   if (slide.layout === 'takeawayQuote'){
     appendBox(root, withSerif(mkBox(slide, 'callout', { x: 150, y: 210, w: 980, fs: 44, z: 6 },
@@ -3831,7 +3932,7 @@ function renderContent(root, slide, deck, pal, dark, opts){
     if (L.annStyle === 'panel'){
       const p = el('div', 'lf-panel', `left:${def.x}px;top:${def.y}px;width:${def.w}px;height:${def.h}px;`);
       p.appendChild(el('div', 'serif', `font-size:22px;font-weight:700;color:${accLine};margin-bottom:6px;`, pad2(i + 1)));
-      p.appendChild(editable(elMath('div', '', 'font-size:19px;font-weight:650;line-height:1.3;', a.text), 'ann:' + a.id, opts));
+      p.appendChild(editable(elMath('div', '', `font-size:${hasFill(a.text) ? 24 : 19}px;font-weight:650;line-height:1.3;`, a.text), 'ann:' + a.id, opts));
       if (a.full && a.full.trim() !== a.text.trim())
         p.appendChild(editable(elMath('div', '', 'font-size:13.5px;opacity:.72;margin-top:6px;line-height:1.4;', a.full), 'annfull:' + a.id, opts));
       root.appendChild(p);
@@ -3865,7 +3966,7 @@ function renderContent(root, slide, deck, pal, dark, opts){
       renderAnnBox(root, slide, a, i, openDef, opts, L.annDetail, 0, extra, !L.scene);
     } else {
       // 'list' → movable annotation box, no chip background
-      renderAnnBox(root, slide, a, i, def, opts, L.annDetail);
+      renderAnnBox(root, slide, a, i, def, opts, L.annDetail, 0, L.board ? 'lf-notes-pt' : '', !!L.board);
     }
   });
 
@@ -3874,7 +3975,9 @@ function renderContent(root, slide, deck, pal, dark, opts){
 
   // callout
   if (slide.callout && L.callout){
-    if (L.lay === 'cinematic'){
+    if (L.callout.board){
+      appendBox(root, mkBox(slide, 'callout', { ...L.callout, z: 35 }, slide.callout, '', { ...opts, editKey: 'callout' }))?.classList.add('lf-board-bottom');
+    } else if (L.lay === 'cinematic'){
       // plain subtitle line over the scrim, not a boxed callout
       appendBox(root, mkBox(slide, 'callout', { ...L.callout, z: 36 }, slide.callout,
         'font-style:italic;line-height:1.4;opacity:.92;', { ...opts, editKey: 'callout' }));
@@ -3974,10 +4077,7 @@ function renderAnnBox(root, slide, a, i, def, opts, showDetail = true, cardNum =
       // Aim for ~2 lines: set width to ~half the estimated single-line text
       // width, but allow it to grow up to the column width the layout allotted
       // so long labels wrap to ~2 lines rather than clamping narrow and tall.
-      const dispLen = annDisplayText(a).length || 4;
-      const cap = Math.max(300, def.w || 0);
-      const autoW = Math.max(80, Math.min(cap, Math.round(dispLen * fs * 0.28 + 16)));
-      widthStyle = `width:${autoW}px;`;
+      widthStyle = `width:${chipAutoW(annDisplayText(a), fs, def.w)}px;`;
     }
   } else {
     widthStyle = `width:${w}px;`;
@@ -4235,9 +4335,9 @@ function renderTable(root, slide, pal, dark, opts){
   const padX = 16, padY = 10;
   const linesAt = (text, w, f) => {
     const cpl = Math.max(6, Math.floor((w - padX * 2) / (f * 0.52)));
-    return Math.max(1, Math.ceil(((mathToPlainText(text) || ' ').length) / cpl));
+    return Math.max(1, Math.ceil(fillLen(text || ' ') / cpl));
   };
-  let fs = 20, rowHs = [];
+  let fs = grid.some(r => r.some(hasFill)) ? 28 : 20, rowHs = [];
   for (; fs >= 12; fs--){
     const lh = fs * 1.34;
     rowHs = grid.map(row => Math.max(1, ...row.map((c, j) => linesAt(c || ' ', colW[j], fs))) * lh + padY * 2);
@@ -9544,7 +9644,7 @@ async function exportPPTX(opts = {}){
               valign: 'middle', align: boxAlign('callout'), color: cobj.color ? C(cobj.color) : ((isLight || projLight) ? '23303D' : 'FFFFFF') });
           } else {
             sl.addShape('rect', { x: I(L.callout.x), y: I(L.callout.y), w: I(4), h: I(70), fill: { color: accBar } });
-            T(s.callout, { x: I(L.callout.x + 12), y: I(L.callout.y), w: I(L.callout.w - 16), h: I(70), italic: true, fontSize: pt((L.callout.fs || 18) * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
+            T(s.callout, { x: I(L.callout.x + 12), y: I(L.callout.y), w: I(L.callout.w - 16), h: I(70), italic: !L.callout.board, bold: !!L.callout.board, fontSize: pt((L.callout.fs || 18) * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
           }
         }
       }
@@ -11784,6 +11884,7 @@ function openDeck(deck){
   // save scheduled just before switching decks would land on `deck` instead
   // and the previous deck's last edit would never reach storage
   if (state.deck && state.deck !== deck) save.flush();
+  migrateDeck(deck);
   state.deck = deck;
   state.cur = 0;
   state.sel = null;
