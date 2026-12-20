@@ -1,0 +1,242 @@
+# Layout Tour: What Ecotoxicology Is
+Reading: Principles of Ecotoxicology, pp. xxi–xxii, 3–7
+
+1. TYPE: title
+   HEADLINE: What Ecotoxicology Is
+   CALLOUT: Pollutants, Metals, and Anions
+   POINTS:
+   - Outcome 1: interpret environmental issues from a biological perspective
+   - Outcome 2: relate environmental biology to everyday life
+   NOTES: LAYOUT TEST 1: title (left, the default), with course outcomes.
+2. TYPE: title
+   LAYOUT: centered
+   HEADLINE: What Ecotoxicology Is
+   CALLOUT: Pollutants, Metals, and Anions
+   NOTES: LAYOUT TEST 2: title, centered, no outcomes.
+3. TYPE: content
+   LAYOUT: statement
+   HEADLINE: Main Points
+   POINTS:
+   - #1. Ecotoxicology follows harm from individuals up to ecosystems
+   - #2. Metals are natural, but people move them around
+   - #3. Metals are pervasive toxins whose harm depends on chemistry
+   - #4. Essential elements turn toxic outside a narrow window
+   - #5. Nitrate and phosphate pollute by quantity, not toxicity
+   CALLOUT: Five ideas to carry out the door
+   NOTES: LAYOUT TEST 3: statement with 3+ points (numbered list).
+4. TYPE: roadmap
+   HEADLINE: Roadmap
+   POINTS:
+   - What ecotoxicology is
+   - Metals on the move
+   - Sorting metals by chemistry
+   - The window of essentiality
+   - Anions: too much of a good thing
+   - Quick Quiz
+   NOTES: LAYOUT TEST 4: roadmap with 6 stops (two columns). Recap copies are added before each section.
+5. TYPE: section
+   HEADLINE: What ecotoxicology is
+   NOTES: LAYOUT TEST 5: section divider (left, the default).
+6. TYPE: content
+   LAYOUT: annotated
+   HEADLINE: What ecotoxicology is
+   SAY: ee-koh-tok-sih-KOL-uh-jee
+   ROOTS: oikos (OY-kos) 'house'; toxikon (TOK-sih-kon) 'poison'; logos (LOH-gos) 'study'
+   FIGURE: diagram of levels of biological organization from molecule to cell, organism, population, community, ecosystem
+   POINTS:
+   - Coined by Truhaut, 1969
+   - Ecology plus toxicology
+   - Harmful effects of chemicals on ecosystems
+   - Individuals, then populations and above
+   CALLOUT: Same poison, bigger question: does the population hold up?
+   NOTES: LAYOUT TEST 6: annotated figure (the default for picture slides): one big picture with labels around it, plus SAY and ROOTS.
+7. TYPE: content
+   LAYOUT: figure right
+   HEADLINE: Blue-baby syndrome
+   SAY: met-hee-moh-gloh-bih-NEE-mee-uh (methemoglobinemia)
+   FIGURE: infant drinking milk from a bottle
+   POINTS:
+   - Infant stomachs are anaerobic
+   - Nitrate converted to nitrite
+   - Nitrite cuts hemoglobin's oxygen carrying
+   - Breast-fed babies are not affected
+   CALLOUT: Bottle milk made with nitrate-rich water is the risk
+   NOTES: LAYOUT TEST 7: figure right (points left, picture right).
+8. TYPE: content
+   LAYOUT: figure left
+   HEADLINE: Covalent bonds, two consequences
+   FIGURE: methylmercury molecular structure
+   POINTS:
+   - Bond to carbon, become lipophilic
+   - Methyl mercury, tributyl tin, tetraalkyl lead
+   - Bind sulfhydryl groups on proteins
+   CALLOUT: Organometals behave unlike simple metal ions
+   NOTES: LAYOUT TEST 8: figure left (picture left, points right).
+9. TYPE: content
+   LAYOUT: spotlight
+   HEADLINE: Finding a chemical is not proof of harm
+   FIGURE: gas chromatograph instrument in a laboratory
+   POINTS:
+   - Early work just detected chemicals
+   - Very low levels found in biota
+   - Hard part: linking levels to effects
+   CALLOUT: …so where do the oldest pollutants come from?
+   NOTES: LAYOUT TEST 9: spotlight (large picture, up to 3 big points beside it).
+10. TYPE: content
+   LAYOUT: cinematic
+   HEADLINE: Metals are natural; people move them
+   FIGURE: Doñana National Park wetland in southwest Spain
+   POINTS:
+   - Present since Earth formed
+   - Mining and smelting relocate them
+   - Doñana, Spain, 1998 mine waste spill
+   CALLOUT: People mostly move metals; we do not make them
+   NOTES: LAYOUT TEST 10: cinematic (full-bleed photo, text over it).
+11. TYPE: content
+   LAYOUT: cards
+   HEADLINE: Why not just say "heavy metals"?
+   FIGURE: close-up of fish gills
+   POINTS:
+   - Heavy means density over 5
+   - Aluminum density only 1.5
+   - Dissolves in acidified lakes
+   - Fish gills most susceptible
+   CALLOUT: …so sort metals by chemistry, not weight
+   NOTES: LAYOUT TEST 11: annotated cards (picture with numbered cards).
+12. TYPE: content
+   LAYOUT: band
+   HEADLINE: Metals never break down
+   FIGURE: metallothionein protein structure binding metal ions
+   POINTS:
+   - Nonbiodegradable, unlike some pesticides
+   - Hidden in metallothionein
+   - Locked in insoluble granules
+   - Excreted in feces
+   CALLOUT: Organisms can only hide or dump metals
+   NOTES: LAYOUT TEST 12: image band (wide picture strip on top, panels below).
+13. TYPE: content
+   LAYOUT: profile
+   HEADLINE: Cyanobacteria (blue-green algae)
+   SAY: sy-AN-oh-bak-TEER-ee-uh
+   FIGURE: cyanobacteria bloom on the surface of a lake
+   POINTS:
+   - Bloom | green cyanobacteria scum on a lake shore
+   - Up close | cyanobacteria filaments under a microscope
+   - Aftermath | dead fish on a lake shore after oxygen depletion
+   CALLOUT: Blooms feed the microbes that use up the oxygen
+   NOTES: LAYOUT TEST 13: group profile (big main photo with oval close-up insets).
+14. TYPE: section
+   LAYOUT: centered
+   HEADLINE: Anions: too much of a good thing
+   NOTES: LAYOUT TEST 14: section divider, centered.
+15. TYPE: content
+   LAYOUT: scene
+   HEADLINE: Not toxic, just too much
+   POINTS:
+   - Nitrate fertilizer | tractor spreading fertilizer on a farm field
+   - Phosphate fertilizer | fertilizer granules in a gloved hand
+   - Washing powder | box of laundry detergent powder
+   CALLOUT: The problem is quantity, not toxicity
+   NOTES: LAYOUT TEST 15: scene (cut-outs floating on the slide, each labelled).
+16. TYPE: content
+   LAYOUT: gallery
+   HEADLINE: Where metal pollution comes from
+   FIGURE: open-pit metal mine
+   POINTS:
+   - Mining | open-pit metal mine
+   - Smelting | metal smelter smokestack
+   - Leaded gasoline | vintage gasoline pump
+   NOTES: LAYOUT TEST 16: gallery (photos side by side, no captions). Auto-fill places one picture; add the others from the Images panel.
+17. TYPE: content
+   LAYOUT: figure grid
+   HEADLINE: Too much food, too little oxygen
+   FIGURE: green algal bloom on a lake
+   POINTS:
+   - Algal bloom | green algal bloom on a lake
+   - Dead algae | decaying algae mat on water
+   - Fish kill | dead fish floating in a lake
+   NOTES: LAYOUT TEST 17: figure grid (photos side by side, each captioned). Auto-fill places one picture; add the others from the Images panel.
+18. TYPE: content
+   LAYOUT: comparison
+   HEADLINE: Pollutant or contaminant?
+   POINTS:
+   - Contaminant: above normal levels, may or may not cause harm
+   - Pollutant: above normal levels and can cause harm
+   CALLOUT: Status depends on level, organism, and whether it is harmed
+   NOTES: LAYOUT TEST 18: comparison (two columns).
+19. TYPE: content
+   LAYOUT: table
+   HEADLINE: The anthropogenic enrichment factor
+   SAY: an-throw-poh-JEN-ik
+   ROOTS: anthropos (AN-throw-pos) 'human'; genes (GEN-ees) 'born of'
+   POINTS:
+   - Lead: 97% from people
+   - Cadmium: 89% from people
+   - Zinc: 72% from people
+   - Mercury: 66% from people
+   - Manganese: 12% from people
+   CALLOUT: Lead tops the list because of leaded gasoline
+   NOTES: LAYOUT TEST 19: table (Term: detail rows), with SAY and ROOTS.
+20. TYPE: content
+   LAYOUT: panels
+   HEADLINE: Three classes of metal ions
+   POINTS:
+   - Class A: oxygen-seeking, calcium, magnesium, potassium, sodium
+   - Borderline: zinc, lead, iron, nickel, arsenic
+   - Class B: sulfur or nitrogen-seeking, cadmium, copper, mercury, silver
+   CALLOUT: Class sets transport into cells and where metals are stored
+   NOTES: LAYOUT TEST 20: numbered panels (text cards, no picture).
+21. TYPE: content
+   LAYOUT: timeline
+   HEADLINE: Eutrophication
+   SAY: yoo-troh-fih-KAY-shun
+   ROOTS: eu (yoo) 'well'; trophe (TROH-fee) 'nourishment'
+   POINTS:
+   - Crops absorb most fertilizer
+   - Growth stops, dead plants release nitrate
+   - Nitrate reaches water courses
+   - Algae bloom
+   - Microbes break down dead algae
+   - Oxygen starvation
+   CALLOUT: Too much food ends in too little oxygen
+   NOTES: LAYOUT TEST 21: timeline (numbered steps with arrows).
+22. TYPE: content
+   LAYOUT: statement
+   HEADLINE: Is selenium a poison or a nutrient?
+   POINTS:
+   - Use the window to defend your answer
+   CALLOUT: …its window is famously narrow
+   NOTES: LAYOUT TEST 22: statement with 1-2 points (class question or demo).
+23. TYPE: content
+   LAYOUT: quote
+   HEADLINE: Paracelsus, 16th century
+   CALLOUT: All things are poison, and nothing is without poison; the dose alone makes a thing not a poison.
+   NOTES: LAYOUT TEST 23: quote (the quotation goes in CALLOUT, the attribution in HEADLINE).
+24. TYPE: content
+   LAYOUT: board notes
+   HEADLINE: The window of essentiality
+   FIGURE: Figure 1.2 window of essentiality performance versus concentration for essential and nonessential elements
+   POINTS:
+   - Too little causes deficiency
+   - Too much becomes toxic
+   - Nonessential metals have no window
+   CALLOUT: The level decides whether an element is a poison
+   NOTES: LAYOUT TEST 24: board notes (big full-width lines, picture on the right). The fill-in default; shown here without blanks.
+25. TYPE: takeaway
+   HEADLINE: Competency Quiz
+   POINTS:
+   - What is ecotoxicology, and how does a pollutant differ from a contaminant?
+   - If metals are natural, how do they become pollutants?
+   - Why are sulfur-seeking metals like mercury toxic?
+   - What is the window of essentiality? Give an example
+   - How does nitrate fertilizer lead to oxygen starvation in water?
+   NOTES: LAYOUT TEST 25: takeaway with points (quiz as numbered lines).
+26. TYPE: takeaway
+   HEADLINE: The level decides whether an element is a poison
+   CALLOUT: Selenium: essential at one dose, toxic just above it
+   NOTES: LAYOUT TEST 26: takeaway with no points (one big centered sentence).
+27. TYPE: takeaway
+   LAYOUT: quote
+   HEADLINE: Big Picture Wrap Up
+   CALLOUT: People rarely make metals; we move them, and the dose decides the harm.
+   NOTES: LAYOUT TEST 27: takeaway, quote style.
