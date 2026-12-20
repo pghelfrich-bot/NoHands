@@ -102,6 +102,9 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
 }
 #outline-text:focus{outline:none;border-color:var(--accent)}
 .row{display:flex;gap:8px;align-items:center}
+/* outline screen: source buttons wrap onto as many lines as they need; build bar sits under them */
+.outline-actions{flex-wrap:wrap}
+.outline-buildbar{flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .fmt{
   background:#0c1117;border:1px solid var(--line);border-radius:10px;padding:14px;
   font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#aebfd2;
