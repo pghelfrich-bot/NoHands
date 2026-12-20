@@ -171,7 +171,7 @@ const SLIDE_CSS = `
 .slide .lf-cinescrim{position:absolute;inset:0;z-index:3;pointer-events:none;
   background:linear-gradient(to top, rgba(6,12,20,.86) 0%, rgba(6,12,20,.55) 24%, rgba(6,12,20,.12) 46%, rgba(6,12,20,0) 64%)}
 .slide.cine{color:#fff}
-.slide.cine .lf-box,.slide.cine .serif,.slide.cine .lf-ann{color:#fff}
+.slide.cine .lf-box,.slide.cine .serif,.slide.cine .lf-ann,.slide.cine.light .lf-ann,.slide.cine.dark .lf-ann{color:#fff}
 .slide.cine .lf-box{text-shadow:0 2px 16px rgba(0,0,0,.6)}
 .slide.cine .lf-ann{text-shadow:0 1px 10px rgba(0,0,0,.7)}
 .slide .lf-conn{position:absolute;inset:0;width:100%;height:100%;z-index:20;pointer-events:none}
@@ -876,6 +876,16 @@ function migrateDeck(d){
     for (const s of d.slides) if (/\b(objectives?|main points|key points|learning goals)\b/i.test(s.headline || ''))
       s.annotations.forEach(a => { if (a.full && a.full.trim()) a.text = a.full.trim(); });
     d.boardNotes = true;
+  }
+  // repair: a first picture placed while the slide was laid out as "text beside a
+  // picture spot" landed in that spot; move it to where its own layout wants it
+  for (const s of d.slides){
+    if (s.type !== 'content' || s.images.length !== 1) continue;
+    const lay = effContentLayout(s), im = s.images[0];
+    if (!PICTURE_FIRST.includes(lay) || im.cutout || im.draw) continue;
+    const inSpot = im.x >= 670 && im.x + im.w <= 1210 && im.y >= 150 && im.y + im.h <= 660;
+    if (lay === 'cinematic' && !(im.x === 0 && im.y === 0 && im.w === 1280)) Object.assign(im, { x: 0, y: 0, w: 1280, h: 720 });
+    else if (lay !== 'cinematic' && inSpot) Object.assign(im, fitRect(im.w, im.h, contentLayout(s).figZones[0]));
   }
   if (d.background === undefined) d.background = null;
   if (!d.frame) d.frame = false;
@@ -3466,10 +3476,13 @@ function effBottomStyle(slide, deck){
 
 /* Geometry for a content slide under its chosen layout. Consumed by both the
    DOM renderer and the PPTX exporter so every layout looks the same everywhere. */
-function contentLayout(slide){
+const PICTURE_FIRST = ['annotated', 'cards', 'cinematic', 'spotlight'];
+function contentLayout(slide, { withImage = false } = {}){
   const n = slide.annotations.length;
   let lay = effContentLayout(slide);
-  if (!slide.images.length && ['annotated', 'cards', 'cinematic', 'spotlight'].includes(lay)) lay = 'figureRight';
+  // no picture yet: lay it out as text beside a picture spot (withImage: the layout
+  // the slide will have once its picture arrives, for placing that picture)
+  if (!slide.images.length && !withImage && PICTURE_FIRST.includes(lay)) lay = 'figureRight';
   const head = slide.headline || 'Slide headline';
   const out = { lay, annStyle: 'label', anns: [], headline: { x: 80, y: 64, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) },
                 callout: null, figZones: [{ ...FIGZONE }], wantFigure: true, connectors: false,
@@ -3479,10 +3492,14 @@ function contentLayout(slide){
     // one photo runs edge-to-edge; headline + a few short points sit low-left over a scrim
     out.fullBleed = true; out.scrim = true;
     out.figZones = [{ x: 0, y: 0, w: 1280, h: 720 }];
-    out.headline = { x: 80, y: 486, w: 980, fs: fitHeadlineFS(head, 980, 58, 36) };
-    out.annStyle = 'list'; out.annDetail = false;
-    out.anns = slide.annotations.slice(0, 3).map((a, i) => ({ x: 80, y: 372 + i * 34, w: 900, fs: 18 }));
-    if (slide.callout) out.callout = { x: 80, y: 600, w: 940, fs: 21 };
+    // headline, then up to 3 points as plain lines, then the bottom line
+    const hfs = fitHeadlineFS(head, 1040, 54, 34);
+    const pts = slide.annotations.slice(0, 3);
+    const ptsTop = pts.length ? 430 : 520;
+    out.headline = { x: 80, y: Math.round(ptsTop - hfs * 1.2 - 12), w: 1040, fs: hfs };
+    out.annStyle = 'list'; out.annDetail = false; out.board = true;
+    out.anns = stackLines(pts, 80, ptsTop, 960, slide.callout ? 590 : 650, 26, 20);
+    if (slide.callout) out.callout = { x: 80, y: 612, w: 1040, fs: 23 };
   } else if (lay === 'panels'){
     out.wantFigure = false; out.annStyle = 'panel';
     out.anns = fitPanels(slide, panelGrid(n, !!slide.callout));
@@ -3559,12 +3576,11 @@ function contentLayout(slide){
   } else if (lay === 'cards'){
     // each point is its own bordered, draggable/resizable card around the figure
     out.annStyle = 'card'; out.connectors = true;
-    out.headline = { x: 80, y: 64, w: 620, fs: fitHeadlineFS(head, 620, 38, 24) };
-    out.anns = slide.annotations.map((a, i) => {
-      const p = ANN_SLOTS[i % ANN_SLOTS.length], wrap = Math.floor(i / ANN_SLOTS.length) * 26;
-      return { x: p.x + wrap, y: p.y + wrap, w: ANN_W, fs: 20 };
-    });
-    if (slide.callout) out.callout = { x: 80, y: 540, w: 380, fs: 18 };
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
+    out.figZones = [{ x: 380, y: 160, w: 520, h: slide.callout ? 420 : 470 }];
+    const slots = [{ x: 64, y: 180 }, { x: 928, y: 180 }, { x: 64, y: 350 }, { x: 928, y: 350 }, { x: 64, y: 500 }, { x: 928, y: 500 }];
+    out.anns = slide.annotations.slice(0, 6).map((a, i) => ({ x: slots[i].x, y: slots[i].y, w: ANN_W, fs: 21 }));
+    if (slide.callout) out.callout = { x: 80, y: 612, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   } else if (lay === 'notes'){
     // board notes, for fill-in decks: each point a full, large line with room to
     // write; a drawing or photo framed on the right; the closing line along the bottom
@@ -3604,11 +3620,12 @@ function contentLayout(slide){
     out.anns = stackLines(slide.annotations, tx, 176, 560, slide.callout ? 566 : 650, 30, 20);
     if (slide.callout) out.callout = { x: 80, y: 600, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   } else if (lay === 'spotlight'){
-    out.figZones = [{ x: 80, y: 150, w: 620, h: 490 }];
-    out.headline = { x: 742, y: 130, w: 458, fs: fitHeadlineFS(head, 458, 40, 24) };
-    out.annStyle = 'list'; out.annDetail = false;
-    out.anns = listPositions(Math.min(n, 3), 742, 270, 458, 18, slide.callout ? 540 : 640).map(r => ({ ...r, fs: 22 }));
-    if (slide.callout) out.callout = { x: 742, y: 560, w: 458, fs: 18 };
+    // headline across the top; a large picture on the left; up to 3 big points beside it
+    out.figZones = [{ x: 80, y: 160, w: 640, h: slide.callout ? 420 : 480 }];
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
+    out.annStyle = 'list'; out.annDetail = false; out.board = true;
+    out.anns = stackLines(slide.annotations.slice(0, 3), 760, 176, 440, slide.callout ? 570 : 650, 30, 20);
+    if (slide.callout) out.callout = { x: 80, y: 600, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   } else if (lay === 'bandTop'){
     out.figZones = [{ x: 80, y: 150, w: 1120, h: 286 }];
     out.headline = { x: 80, y: 56, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
@@ -8602,7 +8619,7 @@ async function figLibAddFile(file){
 function defaultImagePlacement(slide, natW, natH){
   const i = slide.images.length;
   if (slide.type === 'content'){
-    const L = contentLayout(slide);
+    const L = contentLayout(slide, { withImage: true });
     if (L.fullBleed && i === 0) return { x: 0, y: 0, w: 1280, h: 720 };
     const zones = L.galleryZones || L.figZones || [{ ...FIGZONE }];
     if (i < zones.length) return fitRect(natW, natH, zones[i]);
