@@ -12174,6 +12174,60 @@ function cornerFloodCutout(src, tol = 38){
   });
 }
 
+/* Wikimedia only serves thumbnails at its standard widths (an 800px thumb is refused with
+   a 400), and rate-limits full-size originals. So for a Wikimedia link try standard-width
+   thumbnails first, then the original. Other links are tried as given. */
+const WIKI_WIDTHS = [960, 1280, 500];
+function bundleUrlCandidates(url){
+  const m = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/([^/]+)\/(?:thumb\/)?([0-9a-f])\/([0-9a-f]{2})\/([^/?#]+)/i.exec(url || '');
+  if (!m) return [url];
+  const [, proj, a, ab, file] = m;
+  const base = `https://upload.wikimedia.org/wikipedia/${proj}`;
+  const svg = /\.svg$/i.test(file);
+  const thumbs = WIKI_WIDTHS.map(w => `${base}/thumb/${a}/${ab}/${file}/${w}px-${file}${svg ? '.png' : ''}`);
+  return [...new Set([...thumbs, `${base}/${a}/${ab}/${file}`])];
+}
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+/* true when a cut-out's visible pixels are mostly near-white (it would disappear on a light slide) */
+function cutoutIsPale(src){
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const W = 96, H = Math.max(1, Math.round(96 * img.naturalHeight / img.naturalWidth));
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const x = c.getContext('2d'); x.drawImage(img, 0, 0, W, H);
+        const d = x.getImageData(0, 0, W, H).data;
+        let n = 0, pale = 0;
+        for (let i = 0; i < d.length; i += 4){
+          if (d[i + 3] < 128) continue;
+          n++;
+          if ((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255 > 0.8) pale++;
+        }
+        resolve(n > 0 && pale / n > 0.55);
+      } catch (e){ resolve(false); }
+    };
+    img.onerror = () => resolve(false);
+    img.src = src;
+  });
+}
+/* fetch a picture into a data: URL, directly and then through the image proxy */
+async function fetchBundlePicture(url, outFmt){
+  for (const u of bundleUrlCandidates(url)){
+    for (let attempt = 0; attempt < 2; attempt++){
+      const direct = { src: u };
+      await embedImage(direct);
+      if (direct.src.startsWith('data:')) return direct.src;
+      const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(u.replace(/^https?:\/\//i, '')) + outFmt };
+      await embedImage(viaProxy);
+      if (viaProxy.src.startsWith('data:')) return viaProxy.src;
+      if (!/wikimedia\.org/i.test(u)) break;
+      await sleepMs(1200);   // Wikimedia may be rate-limiting: wait once, then retry
+    }
+  }
+  return null;
+}
+
 /* one manifest picture into its slide's VISUAL_N zone, whole (contain, never cropped) */
 async function placeBundleAsset(s, a){
   const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + a.slot];
@@ -12185,13 +12239,15 @@ async function placeBundleAsset(s, a){
   if (a.alt || (s.bundle && s.bundle.visuals && s.bundle.visuals[a.slot])) im.desc = a.alt || s.bundle.visuals[a.slot];
   // http(s): fetched and embedded in the deck (the browser sends its own user agent;
   // a site that blocks cross-origin requests keeps its link and is retried on export)
-  await embedImage(im);
   if (/^https?:/i.test(im.src)){
-    const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(im.src.replace(/^https?:\/\//i, ''))
-      + (isGif ? '&n=-1&output=gif' : '&output=' + (a.removeBg || shape === 'cutout' ? 'png' : 'jpg')) };
-    await embedImage(viaProxy);
-    if (viaProxy.src.startsWith('data:')) im.src = viaProxy.src;
-  }
+    const got = await fetchBundlePicture(im.src, isGif ? '&n=-1&output=gif' : '&output=' + (a.removeBg || shape === 'cutout' ? 'png' : 'jpg'));
+    if (got) im.src = got;
+    else {
+      // could not copy it: show the link itself if the browser can display it
+      const shown = bundleUrlCandidates(im.src)[0];
+      try { await loadImageDim(shown, 8000); im.src = shown; } catch (e){ return null; }
+    }
+  } else await embedImage(im);
   let dim;
   try { dim = await loadImageDim(im.src); } catch (e){ return null; }
   const isPngData = /^data:image\/png;base64,/i.test(a.src);
@@ -12204,6 +12260,8 @@ async function placeBundleAsset(s, a){
     let cut = null;
     try { cut = await cutoutBestAvailable(im, {}); } catch (e){}
     if (!cut) try { cut = await cornerFloodCutout(im.src); } catch (e){}
+    // a pale subject (a white protein ribbon, say) vanishes once cut out onto a light slide: keep the photo instead
+    if (cut && !isDark(s) && await cutoutIsPale(cut)) cut = null;
     if (cut){ im.cutout = true; im.cutSrc = cut; }
   }
   if (masked && z){
@@ -12460,10 +12518,17 @@ function applyBundleExtras(d, meta, lecture){
           const A = bundleRef(s, m, o.from), B = bundleRef(s, m, o.to);
           if (!A || !B) continue;
           if (D){
+            // an arrow bowing downward goes under a picture's label, not through it
+            const withLabel = (R, name) => {
+              const k = bundleKey(name || '').replace(/^visual_/, 'label_');
+              const L = D[1] > 0 && k.startsWith('label_') && m.zones[k];
+              return L ? { x: R.x, y: R.y, w: R.w, h: Math.max(R.h, L.y + L.h - R.y) } : R;
+            };
+            const A2 = withLabel(A, o.from), B2 = withLabel(B, o.to);
             // leave and arrive on the side the arc bows toward (over the top for curve=up)
             const edge = (R, gap) => D[1] ? { x: R.x + R.w / 2, y: D[1] < 0 ? R.y - gap : R.y + R.h + gap }
               : { x: D[0] < 0 ? R.x - gap : R.x + R.w + gap, y: R.y + R.h / 2 };
-            a = edge(A, 6); b = edge(B, 10);
+            a = edge(A2, 6); b = edge(B2, 10);
           } else { a = rectExit(A, B.x + B.w / 2, B.y + B.h / 2, 8); b = rectExit(B, A.x + A.w / 2, A.y + A.h / 2, 12); }
         } else if (o.x1 != null){
           a = { x: bundlePct(o.x1, BUNDLE_W), y: bundlePct(o.y1, BUNDLE_H) }; b = { x: bundlePct(o.x2, BUNDLE_W), y: bundlePct(o.y2, BUNDLE_H) };
@@ -12486,6 +12551,12 @@ function applyBundleExtras(d, meta, lecture){
             const hb = (s.boxes && s.boxes.headline) || {};
             const floor = (hb.y != null ? hb.y : hz.y) + Math.max(hz.h || 0, (hb.fs || 48) * 1.25) + 8;
             mag = Math.max(24, Math.min(mag, 2 * (Math.min(a.y, b.y) - floor)));
+          } else if (D && D[1] > 0){
+            // …and a downward one stays above the bottom line
+            const cz = (m.zones && m.zones.callout) || { y: 620 };
+            const cb = (s.boxes && s.boxes.callout) || {};
+            const ceil = (cb.y != null ? cb.y : cz.y) - 10;
+            mag = Math.max(24, Math.min(mag, 2 * (ceil - Math.max(a.y, b.y))));
           }
           bend = Math.round(sign * mag);
         }
@@ -12571,7 +12642,13 @@ async function importLectureBundle(file){
     const s = bySrc(a.slide);
     if (!s){ failed++; continue; }
     if (!s.bundle) s.bundle = { zones: {}, placement: '', visuals: {} };
-    try { (await placeBundleAsset(s, a)) ? placed++ : failed++; } catch (e){ failed++; }
+    let ok = false;
+    try { ok = !!(await placeBundleAsset(s, a)); } catch (e){}
+    if (ok) placed++;
+    else {
+      failed++;
+      s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + `Picture not loaded (VISUAL_${a.slot}): ${a.src && !/^data:/.test(a.src) ? a.src : 'embedded image'}. Add it with Picture search, or download it and drop it on the slide.`;
+    }
     if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
   }
   applyBundleExtras(d, meta, lecture);
