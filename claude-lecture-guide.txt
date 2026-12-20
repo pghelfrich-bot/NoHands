@@ -126,6 +126,7 @@ STYLE RULES:
 - Number the slides 1, 2, 3 ... with no gaps, each starting on its own line as "N. TYPE: <type>". Field lines below it are indented by three spaces.
 - Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY (and DRAW in fill-in lectures), each followed by a colon. One of each per slide at most.
 - Each point is its own line starting with "- ". Don't number points (except the objectives, which start "#1.", "#2." inside the "- " line).
+- On the title slide, POINTS lists the syllabus course outcomes this lecture serves, one per line, written as "Outcome 1: <short wording>" (about 10 words at most, no blanks). LectureFlow shows them as a small "Course outcomes" list under the subtitle. Leave POINTS off the title slide if I haven't given you the course outcomes.
 - Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. Use that on purpose on comparison and table slides: "Peregrine: dives on birds in open air" shows "Peregrine" as the heading with the rest as detail. Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
 - Scene and profile points use " | " with a space on both sides: "- Osprey | osprey (Pandion haliaetus) carrying a fish".
 - CALLOUT is one line. HEADLINE is one line.
