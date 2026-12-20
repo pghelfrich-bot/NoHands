@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-20d';
+const APP_VERSION = '2026-12-20e';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -1439,6 +1439,7 @@ function deEmDashDeck(deck){
     s.figure = fix(s.figure); s.notes = fix(s.notes);
     (s.annotations || []).forEach(a => { a.text = fix(a.text); a.full = fix(a.full); a.orig = fix(a.orig); });
     (s.texts || []).forEach(t => { t.text = fix(t.text); });
+    (s.blocks || []).forEach(b => { b.headline = fix(b.headline); b.body = fix(b.body); });
     (s.images || []).forEach(im => { if (im.desc) im.desc = fix(im.desc); });
     if (Array.isArray(s.table)) s.table = s.table.map(row => row.map(fix));
   }
@@ -1456,6 +1457,7 @@ function stripFillsDeck(d){
     s.headline = stripFill(s.headline); s.callout = stripFill(s.callout);
     (s.annotations || []).forEach(a => { a.text = stripFill(a.text); a.full = stripFill(a.full); a.orig = stripFill(a.orig); });
     (s.texts || []).forEach(t => { t.text = stripFill(t.text); });
+    (s.blocks || []).forEach(b => { b.headline = stripFill(b.headline); b.body = stripFill(b.body); });
     if (Array.isArray(s.table)) s.table = s.table.map(row => row.map(stripFill));
   }
   d.fillView = 'full';
@@ -3824,6 +3826,7 @@ function renderSlide(slide, deck, opts = {}){
   renderRings(root, slide, opts);
   renderArrows(root, slide, deck, opts);
   renderMarks(root, slide);
+  renderBlocks(root, slide, pal, dark, opts);
   renderAnchor(root, slide, deck, pal, dark);
   if (slide.calloutClick){
     const cb = root.querySelector('[data-box="callout"]');
@@ -3887,7 +3890,12 @@ function titleOutcomes(slide){
 /* title-slide geometry: moved up to make room when it lists course outcomes */
 function titleGeom(slide){
   const outs = titleOutcomes(slide);
-  if (!outs.length) return { up: 0, outs, outY: 0, presY: 470, fs: 0, lh: 0 };
+  if (!outs.length){
+    // bundle text blocks low on the title slide: lift the title group so the presenter line clears them
+    const top = (slide.blocks || []).reduce((t, b) => Math.min(t, b.y), Infinity);
+    const up = isFinite(top) ? Math.max(0, Math.min(160, 470 + 30 + 18 - top)) : 0;
+    return { up, outs, outY: 0, presY: 470 - up, fs: 0, lh: 0 };
+  }
   const fs = outs.length > 5 ? 15 : 17, lh = Math.round(fs * 1.4);
   const up = 112;
   const outY = (slide.callout ? 392 + 56 : 392) - up;
@@ -4742,6 +4750,56 @@ function drawConnectors(root, slide, color){
   const svg = svgEl(inner, 'lf-conn');
   svg.dataset.role = 'ann';
   root.appendChild(svg);
+}
+
+/* TEXT_BLOCKS from a lecture bundle: text set straight on the slide in its own box
+   (no cards). open: bold headline + body. left-rule: a thin accent rule down the left.
+   stat: a big number or phrase over a short label. step: "01" numerals in the accent.
+   strike: a crossed-out headline in muted ink. Optional leader line to a picture. */
+function renderBlocks(root, slide, pal, dark, opts){
+  for (const b of slide.blocks || []){
+    const c = blockColors(b.accent, pal, dark);
+    const rule = b.style === 'left-rule';
+    const node = el('div', 'lf-block lf-block-' + b.style, `position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;`
+      + `z-index:48;text-align:${b.align};color:${c.ink};`
+      + (rule ? `border-left:3px solid ${c.acc};padding-left:16px;box-sizing:border-box;` + (b.h ? `min-height:${Math.round(b.h * 0.8)}px;` : '') : ''));
+    node.dataset.sel = 'block:' + b.id;
+    if (b.click) node.dataset.click = b.click;
+    if (b.headline){
+      const h = el('div', 'lf-block-h', `font-size:${b.hfs}px;font-weight:${b.style === 'stat' ? 800 : 700};`
+        + `line-height:${b.style === 'stat' ? 1.02 : 1.16};`
+        + (b.style === 'stat' ? `letter-spacing:-.01em;color:${c.acc};` : '')
+        + (b.style === 'open' ? `color:${c.acc};` : '')
+        + (b.style === 'strike' ? `color:${c.muted};text-decoration:line-through;text-decoration-thickness:2px;` : ''));
+      const sm = b.style === 'step' && /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/.exec(b.headline);
+      if (sm){
+        const num = el('span', 'lf-block-num', `color:${c.acc};font-weight:800;margin-right:.45em;`);
+        num.textContent = sm[1];
+        const rest = el('span', '');
+        setMathContent(rest, sm[2] || '');
+        h.append(num, rest);
+      } else setMathContent(h, b.headline);
+      node.appendChild(h);
+    }
+    if (b.body){
+      const bd = el('div', 'lf-block-b', `font-size:${b.bfs}px;font-weight:400;line-height:1.3;`
+        + `margin-top:${b.style === 'stat' ? 4 : 6}px;color:${b.style === 'stat' || b.style === 'strike' ? c.muted : c.ink};`);
+      setMathContent(bd, b.body);
+      node.appendChild(bd);
+    }
+    root.appendChild(node);
+    const L = blockPointerLine(b);
+    if (L){
+      const col = /ochre|accent|gold/.test(b.accent) ? c.acc : c.ink;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'lf-mark lf-leader');
+      svg.setAttribute('viewBox', `0 0 ${BUNDLE_W} ${BUNDLE_H}`);
+      svg.innerHTML = `<line x1="${L.x1}" y1="${L.y1}" x2="${L.x2}" y2="${L.y2}" stroke="${col}" stroke-width="2" stroke-linecap="round"/>`
+        + `<circle cx="${L.x2}" cy="${L.y2}" r="5" fill="${col}" stroke="${dark ? '#0b1620' : '#ffffff'}" stroke-width="1.5"/>`;
+      if (b.click) svg.dataset.click = b.click;
+      root.appendChild(svg);
+    }
+  }
 }
 
 function renderTexts(root, slide, opts){
@@ -10194,6 +10252,43 @@ async function exportPPTX(opts = {}){
     });
     curClick = null;
 
+    // TEXT_BLOCKS: one text box each (headline + body as two paragraphs), a thin rule for
+    // left-rule blocks, and a leader line with a dot for pointer_to
+    (s.blocks || []).forEach(b => {
+      curClick = b.click || null;
+      const c = blockColors(b.accent, pal, dark);
+      const rule = b.style === 'left-rule', pad = rule ? 16 : 0;
+      const runsOf = (text, o) => hasFill(text)
+        ? fillRuns(mathToPlainText(text), fv, dark).map(r => ({ text: r.text, options: { ...o, ...(r.options || {}) } }))
+        : [{ text: mathToPlainText(text), options: o }];
+      const hOpts = { fontSize: pt(b.hfs), bold: true, color: C(b.style === 'stat' || b.style === 'open' ? c.acc : b.style === 'strike' ? c.muted : c.ink),
+        ...(b.style === 'strike' ? { strike: 'sngStrike' } : {}) };
+      const runs = [];
+      if (b.headline){
+        const sm = b.style === 'step' && /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/.exec(b.headline);
+        if (sm){ runs.push({ text: sm[1] + (sm[2] ? '  ' : ''), options: { ...hOpts, color: C(c.acc) } }); if (sm[2]) runs.push(...runsOf(sm[2], hOpts)); }
+        else runs.push(...runsOf(b.headline, hOpts));
+        if (b.body) runs[runs.length - 1].options = { ...runs[runs.length - 1].options, breakLine: true };
+      }
+      if (b.body) runs.push(...runsOf(b.body, { fontSize: pt(b.bfs), bold: false,
+        color: C(b.style === 'stat' || b.style === 'strike' ? c.muted : c.ink) }));
+      // height: the block's own box, or enough for its lines
+      const lines = (t, fs) => Math.max(1, Math.ceil(stripFill(t || '').length * fs * 0.52 / Math.max(40, b.w - pad)));
+      const need = (b.headline ? lines(b.headline, b.hfs) * b.hfs * 1.2 : 0) + (b.body ? lines(b.body, b.bfs) * b.bfs * 1.35 + 6 : 0) + 8;
+      const h = Math.max(b.h || 0, need);
+      if (rule) sl.addShape('line', { x: I(b.x), y: I(b.y), w: 0, h: I(Math.max(need, (b.h || need) * 0.8)), line: { color: C(c.acc), width: 2.25 } });
+      if (runs.length) sl.addText(runs, { x: I(b.x + pad), y: I(b.y), w: I(b.w - pad), h: I(h), fontFace: SANS,
+        align: b.align, valign: 'top', margin: 0, paraSpaceAfter: 3, shadow: undefined });
+      const L = blockPointerLine(b);
+      if (L){
+        const col = C(/ochre|accent|gold/.test(b.accent) ? c.acc : c.ink);
+        sl.addShape('line', { x: I(Math.min(L.x1, L.x2)), y: I(Math.min(L.y1, L.y2)), w: I(Math.abs(L.x2 - L.x1)), h: I(Math.abs(L.y2 - L.y1)),
+          flipH: (L.x2 < L.x1) !== (L.y2 < L.y1) ? true : undefined, line: { color: col, width: 1.5 } });
+        sl.addShape('ellipse', { x: I(L.x2 - 5), y: I(L.y2 - 5), w: I(10), h: I(10), fill: { color: col }, line: { color: dark ? '0B1620' : 'FFFFFF', width: 1 } });
+      }
+    });
+    curClick = null;
+
     // figure-grid captions, drawn on top of their own photo
     if (cl.annStyle === 'caption'){
       s.annotations.forEach((a, i) => { curClick = a.click || null;
@@ -11881,7 +11976,7 @@ function bundleSlotNum(slot){
 /* pull the bundle's layout lines out of the outline (LectureFlow's own parser reads
    the rest): returns the cleaned outline and, per outline slide number, its
    zones (in px), text scale, point placement, visual descriptions and labels */
-const BUNDLE_FIELD = /^\s*(ZONES|VISUALS|TEXT_SCALE|POINT_PLACEMENT|STYLE_REF|ASSETS|ANNOTATIONS|CONNECTORS|CONTINUE_FROM|CALLBACK|SECTION_HUB|PERSISTENT_ANCHOR|VISUAL_(\d+)|LABEL_(\d+))\s*:\s*(.*)$/i;
+const BUNDLE_FIELD = /^\s*(ZONES|VISUALS|TEXT_BLOCKS|TEXT_SCALE|POINT_PLACEMENT|STYLE_REF|ASSETS|ANNOTATIONS|CONNECTORS|CONTINUE_FROM|CALLBACK|SECTION_HUB|PERSISTENT_ANCHOR|VISUAL_(\d+)|LABEL_(\d+))\s*:\s*(.*)$/i;
 /* the marks an ANNOTATIONS / CONNECTORS item can name */
 const MARK_KIND = /^\s*[-*•]?\s*(dashed[-_ ]circle|solid[-_ ]circle|circle|ring|dashed[-_ ]line|solid[-_ ]line|line|bracket|cross[-_ ]?out|x[-_]?out|curved[-_ ]white[-_ ]outline|curved[-_ ]arrow|white[-_ ]arrow|straight[-_ ]arrow|arrow|connector)\b\s*:?\s*(.*)$/i;
 /* key=value pairs: "x=40%, y=30%, label=\"Classical, then eco\", border=3px white" */
@@ -11900,7 +11995,7 @@ function parseKV(str){
 const CLICK_TAG = /\s*(?:\{\s*click\s*=\s*(\d+)\s*\}|\(\s*click\s*=\s*(\d+)\s*\)|\[\s*click\s*=\s*(\d+)\s*\](?!\])|\|\s*click\s*=\s*(\d+))\s*$/i;
 function newBundleMeta(){
   return { zones: {}, scale: {}, visuals: {}, labels: {}, placement: '', marks: [], pointClicks: {}, calloutClick: null,
-    continueFrom: null, callbacks: [], hub: null, anchor: null };
+    continueFrom: null, callbacks: [], hub: null, anchor: null, blocks: [] };
 }
 const OUTLINE_FIELD = /^\s*(TYPE|HEADLINE|HEADING|TITLE|LAYOUT|FORMAT|POINTS|BULLETS|CONTENT|CALLOUT|HIGHLIGHT|QUOTE|STAT|FIGURE|IMAGE|VISUAL|IMG|PHOTO|NOTES?|SPEAKER\s*NOTES?|ROOTS?|ETYMOLOGY|SAY|PRONUNCIATION|DRAW(?:ING)?)\s*[:\-]/i;
 function splitBundleOutline(text){
@@ -11932,6 +12027,10 @@ function splitBundleOutline(text){
         if (kind){ meta[num].marks.push({ ...kv, kind, fromConnectors: meta[num].inConnectors }); continue; }
       }
     }
+    // items of a TEXT_BLOCKS block: "- id=TB_1, x=8%, y=66%, w=39%, h=18%, style=left-rule, headline="…", body="…""
+    if (block === 'blocks' && num != null && line.trim() && !f && !OUTLINE_FIELD.test(line)){
+      if (/^\s*[-*•]?\s*[A-Za-z_][\w-]*\s*=/.test(line)){ meta[num].blocks.push(parseKV(line.replace(/^\s*[-*•]\s*/, ''))); continue; }
+    }
     // header lines (before slide 1): lecture-wide hubs and running anchors
     if (f && num == null && /^(SECTION_HUB|PERSISTENT_ANCHOR)$/i.test(f[1])){
       const kv = parseKV(f[4]);
@@ -11947,6 +12046,7 @@ function splitBundleOutline(text){
       inPoints = false;
       if (key === 'ZONES' || key === 'VISUALS'){ block = 'zones'; readZones(rest, m.zones); }
       else if (key === 'TEXT_SCALE'){ block = 'scale'; readScale(rest, m.scale); }
+      else if (key === 'TEXT_BLOCKS'){ block = 'blocks'; if (/=/.test(rest)) m.blocks.push(parseKV(rest)); }
       else if (key === 'POINT_PLACEMENT'){ block = null; m.placement = rest.toLowerCase().split(/[\s(]/)[0].replace(/_+/g, '-'); }
       else if (key === 'STYLE_REF' || key === 'ASSETS'){ block = null; }
       else if (key === 'ANNOTATIONS' || key === 'CONNECTORS'){
@@ -12066,6 +12166,10 @@ function applyBundleSlide(s, m){
   (s.annotations || []).forEach((a, i) => { if (m.pointClicks && m.pointClicks[i] != null) a.click = m.pointClicks[i]; });
   if (m.calloutClick != null) s.calloutClick = m.calloutClick;
   if (s.type === 'roadmap') s.roadmapStops = (s.annotations || []).map(a => stripFill((a.full && a.full.trim()) || a.text));
+  if (s.type === 'takeaway' && place === 'spatial-blocks' && m.blocks.length){
+    // a quiz or wrap-up laid out in text blocks: placed like any bundle slide, keeping its dark look
+    s.type = 'content'; s.theme = 'dark';
+  }
   const numbered = s.type === 'takeaway' || NUMBERED_PLACEMENTS.includes(place) || (s.type === 'content' && s.layout === 'statement');
   if (s.type === 'roadmap' && visualOnly){
     // the bundle's own roadmap picture replaces LectureFlow's drawn one
@@ -12090,6 +12194,17 @@ function applyBundleSlide(s, m){
   } else { box('say', z.say, sc.say); box('roots', z.roots, sc.roots); }
 
   const anns = s.annotations || [];
+  if (place === 'spatial-blocks' && m.blocks.length){
+    // each TEXT_BLOCK sits in its own box; the POINTS stay in the speaker notes
+    s.blocks = m.blocks.map(b => bundleBlock(b, s));
+    if (anns.length){
+      const pts = anns.map(a => stripFill((a.full && a.full.trim()) || a.text)).join('; ');
+      s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n' : '') + 'Points: ' + pts;
+    }
+    s.annotations = [];
+    if (s.type === 'title') s.outcomesInBlocks = true;
+    return;
+  }
   if (visualOnly){
     // the points are drawn into the visual: no separate boxes, keep them for the speaker
     if (anns.length){
@@ -12223,21 +12338,73 @@ async function urlToDataURL(u){
   const raw = await blobToDataURL(blob);
   try { return await shrinkImage(raw); } catch (e){ return raw; }
 }
+let wikiBusy = false;   // set once Wikimedia says "too many requests": go through the proxy first after that
 async function fetchBundlePicture(url, outFmt){
   const proxy = u => 'https://images.weserv.nl/?url=' + encodeURIComponent(u.replace(/^https?:\/\//i, '')) + outFmt;
   const wiki = /upload\.wikimedia\.org/i.test(url);
+  const t0 = Date.now();
   for (const u of bundleUrlCandidates(url)){
-    for (let attempt = 0; attempt < 4; attempt++){
-      try { return await urlToDataURL(u); }
+    if (Date.now() - t0 > 20000) break;      // never hold the import up for long on one picture
+    const order = wiki && wikiBusy ? [proxy(u), u] : [u, proxy(u)];
+    let refused = false;
+    for (const v of order){
+      try { return await urlToDataURL(v); }
       catch (e){
-        if (e.status === 429 && wiki){ await sleepMs(2500 * (attempt + 1)); continue; }
-        if (wiki && (e.status === 400 || e.status === 404)) break;   // that width isn't offered: next one
-        try { return await urlToDataURL(proxy(u)); } catch (e2){}
-        break;
+        if (e.status === 429 && wiki) wikiBusy = true;
+        if (wiki && v === u && (e.status === 400 || e.status === 404)){ refused = true; break; }  // width not offered
       }
+    }
+    if (!wiki) break;
+    if (!refused){
+      // both routes failed without a clear "not offered": wait a moment and try the proxy once more
+      await sleepMs(1500);
+      try { return await urlToDataURL(proxy(u)); } catch (e){}
+      break;
     }
   }
   return null;
+}
+
+/* a TEXT_BLOCK: its box in slide pixels, sizes in px, style, accent, optional leader line */
+const BLOCK_STYLES = ['open', 'left-rule', 'stat', 'step', 'strike'];
+function bundleBlock(b, s){
+  const px = v => v == null ? null : Math.round(parseFloat(v) * (/px/i.test(v) ? 1 : PT_PX));
+  const style = BLOCK_STYLES.includes(String(b.style || '').toLowerCase()) ? String(b.style).toLowerCase() : 'open';
+  const pm = /^\s*(?:VISUAL_?)?(\d+)\s*\(\s*([\d.]+)\s*%?\s*,\s*([\d.]+)\s*%?\s*\)/i.exec(b.pointer_to || '');
+  return {
+    id: uid(), ref: b.id || '', style,
+    x: Math.round(bundlePct(b.x, BUNDLE_W)), y: Math.round(bundlePct(b.y, BUNDLE_H)),
+    w: Math.round(bundlePct(b.w, BUNDLE_W)), h: b.h != null ? Math.round(bundlePct(b.h, BUNDLE_H)) : null,
+    headline: b.headline || '', body: b.body || '',
+    hfs: px(b.size) || (style === 'stat' ? 46 : 30), bfs: px(b.body_size) || 24,
+    accent: String(b.accent || (style === 'strike' ? 'muted' : 'navy')).toLowerCase(),
+    align: /^(left|center|right)$/i.test(b.align || '') ? b.align.toLowerCase() : 'left',
+    click: b.click ? +b.click : null,
+    pointer: pm ? { slot: +pm[1], px: +pm[2], py: +pm[3] } : null
+  };
+}
+/* about how tall a block's text runs (its box may be taller than the words) */
+function blockTextH(b){
+  const pad = b.style === 'left-rule' ? 16 : 0;
+  const lines = (t, fs) => t ? Math.max(1, Math.ceil(stripFill(t).length * fs * 0.52 / Math.max(40, b.w - pad))) : 0;
+  return Math.round(lines(b.headline, b.hfs) * b.hfs * (b.style === 'stat' ? 1.05 : 1.16) + (b.body ? lines(b.body, b.bfs) * b.bfs * 1.3 + 6 : 0));
+}
+/* a block's leader line: from the nearest edge of the block to its point inside the picture */
+function blockPointerLine(b){
+  if (!b.pointer || b.pointer.x == null) return null;
+  const h = b.h || 80, P = b.pointer;
+  let x = Math.max(b.x, Math.min(P.x, b.x + b.w)), y = Math.max(b.y, Math.min(P.y, b.y + h));
+  const dx = P.x - x, dy = P.y - y, L = Math.hypot(dx, dy);
+  if (L < 12) return null;
+  x += dx / L * 8; y += dy / L * 8;   // a small gap off the text
+  return { x1: Math.round(x), y1: Math.round(y), x2: Math.round(P.x), y2: Math.round(P.y) };
+}
+/* theme colours for a block's accent word */
+function blockColors(accent, pal, dark){
+  const ink = dark ? '#edf3f9' : '#17252f', muted = dark ? '#9fb2c4' : '#5b6b7c';
+  const acc = dark ? pal.accent2 : (pal.accentInk || pal.accent);
+  const c = /ochre|accent|gold|orange|amber/.test(accent) ? acc : /muted|grey|gray/.test(accent) ? muted : ink;
+  return { ink, muted, acc: c };
 }
 
 /* one manifest picture into its slide's VISUAL_N zone, whole (contain, never cropped) */
@@ -12396,6 +12563,16 @@ function markColor(s, deck, rect, fallbackWhite = true, named){
 
 /* CONTINUE_FROM, CALLBACK, ANNOTATIONS / CONNECTORS, PERSISTENT_ANCHOR and SECTION_HUB */
 function applyBundleExtras(d, meta, lecture){
+  // leader lines: VISUAL_N(px%, py%) → a point on the placed picture (or its zone)
+  for (const s of d.slides) for (const b of s.blocks || []){
+    if (!b.pointer) continue;
+    const im = s.images.find(i => i.bundleSlot === b.pointer.slot && !i.callback);
+    const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + b.pointer.slot];
+    const R = im || z;
+    if (!R){ b.pointer = null; continue; }
+    b.pointer.x = Math.round(R.x + R.w * b.pointer.px / 100);
+    b.pointer.y = Math.round(R.y + R.h * b.pointer.py / 100);
+  }
   const bySrc = n => d.slides.find(x => x.srcNum === n && !x.recap && !x.hub);
   const nums = Object.keys(meta).map(Number).sort((a, b) => a - b);
   const clone = (im, extra) => ({ ...JSON.parse(JSON.stringify(im)), id: uid(), ...extra });
@@ -12534,7 +12711,13 @@ function applyBundleExtras(d, meta, lecture){
             const withLabel = (R, name) => {
               const k = bundleKey(name || '').replace(/^visual_/, 'label_');
               const L = D[1] > 0 && k.startsWith('label_') && m.zones[k];
-              return L ? { x: R.x, y: R.y, w: R.w, h: Math.max(R.h, L.y + L.h - R.y) } : R;
+              let bottom = L ? L.y + L.h : R.y + R.h;
+              // …or under a text block that sits beneath the picture
+              if (D[1] > 0) for (const b of s.blocks || []){
+                const cx = R.x + R.w / 2;
+                if (cx > b.x && cx < b.x + b.w && b.y >= R.y + R.h - 10 && b.y < R.y + R.h + 160) bottom = Math.max(bottom, b.y + blockTextH(b));
+              }
+              return bottom > R.y + R.h ? { x: R.x, y: R.y, w: R.w, h: bottom - R.y } : R;
             };
             const A2 = withLabel(A, o.from), B2 = withLabel(B, o.to);
             // leave and arrive on the side the arc bows toward (over the top for curve=up)
@@ -12567,7 +12750,7 @@ function applyBundleExtras(d, meta, lecture){
             // …and a downward one stays above the bottom line
             const cz = (m.zones && m.zones.callout) || { y: 620 };
             const cb = (s.boxes && s.boxes.callout) || {};
-            const ceil = (cb.y != null ? cb.y : cz.y) - 10;
+            const ceil = (cb.y != null ? cb.y : cz.y) - 28;   // clear of the rule above the bottom line
             mag = Math.max(24, Math.min(mag, 2 * (ceil - Math.max(a.y, b.y))));
           }
           bend = Math.round(sign * mag);
@@ -12651,6 +12834,7 @@ async function importLectureBundle(file){
   let placed = 0, failed = 0;
   const credits = {};
   let assetN = 0;
+  wikiBusy = false;
   for (const a of parsed.assets){
     if (/^https?:/i.test(a.src || '')) toast(`Loading pictures… ${++assetN}`, 2500);
     if (/upload\.wikimedia\.org/i.test(a.src || '')) await sleepMs(250);
