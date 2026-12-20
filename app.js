@@ -1703,7 +1703,7 @@ Design: free-text mood/colour notes (optional)
 
 N. TYPE: title | roadmap | section | content | takeaway
    HEADLINE: the slide heading
-   LAYOUT: (optional) annotated | scene | profile | comparison | table | timeline | quote | statement | gallery | cinematic
+   LAYOUT: (optional) annotated | scene | profile | figure right | figure left | spotlight | cards | cinematic | figure grid | board notes | statement | quote
    POINTS:
    - one idea per bullet (long ones are auto-compressed; detail moves to notes)
    - on a scene slide, one subject per bullet: "Label | what to picture", e.g. "Sea urchins | purple sea urchin"
@@ -1714,12 +1714,29 @@ N. TYPE: title | roadmap | section | content | takeaway
 Guidance: most content slides should be image-first — give them a vivid FIGURE
 and 3–5 short POINTS (default annotated layout, so omit LAYOUT). Open with a
 TYPE: title slide; add a TYPE: roadmap after it when there are 4+ themes; use
-TYPE: section dividers between major parts; end with a TYPE: takeaway. Reach for
-LAYOUT: comparison when contrasting two things, LAYOUT: table for labeled rows
-(each POINT becomes a row: the term before its first colon is the row label and
-the rest is the detail), LAYOUT: timeline for a sequence
-or chronology, LAYOUT: quote for a single strong quotation, LAYOUT: statement
-for one punchy claim, LAYOUT: scene when a slide shows 2-6 different organisms or
+TYPE: section dividers between major parts; end with a TYPE: takeaway. Use only
+these layouts:
+- (no LAYOUT line) annotated: one big picture with 2-4 short labels around it.
+- figure right / figure left: picture on one side, 2-4 points as plain lines on
+  the other, bottom line across the full width.
+- spotlight: one large picture with up to 3 big points beside it.
+- cards: a picture with its points as numbered cards.
+- cinematic: one full-bleed photo with the text over it (at most one per part).
+- figure grid: 2-4 photos side by side, each captioned; POINTS as "Caption |
+  exact thing to picture". Good for comparing two or three things you can see.
+- board notes: text without a picture, each point a big full-width line. Use it
+  for definitions ("Contaminant: above normal, may or may not harm"), contrasts
+  between ideas, and labelled numbers ("Lead: 97% from people"). Optional FIGURE
+  shows a picture on the right.
+- statement: ONLY for 3 or more points shown as big numbered lines: objectives,
+  main points, or the steps of a process in order.
+- quote: one sentence shown large and centered, in CALLOUT; HEADLINE is the small
+  line under it. Use it for a real quotation (HEADLINE = who said it) or for a
+  question to the class (HEADLINE = "Ask the class" or a hint).
+Never use LAYOUT: comparison, table, timeline, panels, band or gallery, and never
+use statement with only 1-2 points. Contrasts between things you can see: a scene
+or figure grid. Contrasts between ideas, and data rows: board notes. A sequence or
+cycle: statement (numbered steps) or a series of slides. LAYOUT: scene when a slide shows 2-6 different organisms or
 objects side by side (each is cut out and floated on the slide with its own
 label; write each POINT as "Label | exact species or object to picture" and put
 the slide's one-sentence bottom line in CALLOUT), LAYOUT: profile for one
@@ -1818,8 +1835,8 @@ function proseToOutline(text){
     if (ci >= 0){ callout = points[ci]; points = points.filter((_, i) => i !== ci); }
 
     let layout = null;
-    if (COMPARISON.test(b.text)) layout = 'comparison';
-    else if (TIMELINE.test(b.text)) layout = 'timeline';
+    if (COMPARISON.test(b.text)) layout = 'notes';
+    else if (TIMELINE.test(b.text) && points.length >= 3) layout = 'statement';
     else if (!b.heading && sentences.length === 1 && points.length <= 1) layout = 'statement';
     if (layout === 'statement') points = [];
 
@@ -1942,7 +1959,7 @@ this mapping:
 - ROADMAP / numbered agenda -> TYPE: roadmap. Drop any circled numbers (roadmap auto-numbers). No FIGURE or CALLOUT needed.
 - SECTION HEADER -> TYPE: section. Keep it minimal: HEADLINE + FIGURE + one CALLOUT tagline; move any bullets into NOTES.
 - Ordinary content slide -> TYPE: content, no LAYOUT (the annotated-figure default). If its photo line describes a collage/mosaic or names several species, use LAYOUT: figure grid and make each POINT name its own species so every panel has a subject.
-- CHALLENGE QUESTION -> TYPE: content with LAYOUT: statement. HEADLINE is a short framing title beginning "Challenge — ". The question itself goes in CALLOUT, the given facts become POINTS, and any "what to listen for" guidance goes in NOTES.
+- CHALLENGE QUESTION -> TYPE: content with LAYOUT: board notes. HEADLINE is a short framing title beginning "Challenge — ". The question itself goes in CALLOUT, the given facts become POINTS, and any "what to listen for" guidance goes in NOTES.
 - Closing COMPETENCY QUIZ / BIG PICTURE -> TYPE: takeaway. Write 4-5 POINTS that recap the underlying concepts (one per quiz question). Put the closing takeaway line in CALLOUT. Move the full multiple-choice questions, with the correct answer marked, into NOTES as a teacher-facing quiz bank (NOTES is never shown to the audience).
 
 (B) Raw lecture notes or prose with no slide structure. Then build the deck
@@ -2009,7 +2026,7 @@ Rules:
 - Turn full sentences into short POINTS (roughly 8-14 words); push extra detail into NOTES.
 - Give the deck a clear spine: open with TYPE: title, add TYPE: roadmap when there are 3+ major parts, a TYPE: section divider before each major part, and close with TYPE: takeaway. Infer these from the source's own structure (its title slide, section headers, summary slide).
 - Every content slide gets a FIGURE: a vivid, specific, search-friendly description of the image it should show — name the exact species/subject when the slide names one. This seeds the image search.
-- Use LAYOUT only for clear cases: comparison for contrasts, table for labeled rows, timeline for sequences/chronology, statement for a single prompt/claim, quote for a quotation.
+- Use LAYOUT only for clear cases: board notes for definitions, contrasts and labelled numbers without a picture; statement for 3+ numbered steps or main points; quote for a quotation or a question to the class. Never use comparison, table, timeline, panels, band or gallery.
 - Move speaker-facing detail, citations and any answer keys into NOTES (never shown to the audience). Never begin a NOTES line with a number followed by "." ")" or ":".
 - Drop slide furniture that doesn't belong (page numbers, the other deck's footer/branding, "Any questions?" slides).
 
@@ -2340,7 +2357,10 @@ WRITE THESE SLIDES, IN THIS ORDER:
       - the default annotated layout (no LAYOUT line) for one subject with 2-4 short labels; FIGURE names the exact subject.
       - a SERIES where one concept needs unpacking: the SAME HEADLINE on 2-5 consecutive slides, each adding one idea (e.g. "The Water-Vascular System": water enters, canals, tube feet, predation, limits).
       - for a named taxonomic group: LAYOUT: profile. HEADLINE "<Formal name> (<common name>)", SAY: its pronunciation, FIGURE: a representative species (the big main photo), 2-3 POINTS as oval insets "Label | what to picture" (habitat, size extremes, depth range, a close-up of a key feature), CALLOUT: species count and ecological role.
-      - ACTIVE BEAT (if requested), at least one per topic: TYPE: content, LAYOUT: statement. HEADLINE: a question to the class ("Why are there no freshwater echinoderms?") or a live demo ("Let's demo Pascal's law!"). POINTS: 1-2 prompts. NOTES: what to listen for, or how to run the demo.
+      - ACTIVE BEAT (if requested), at least one per topic: TYPE: content, LAYOUT: quote. CALLOUT: the question to the class ("Why are there no freshwater echinoderms?") or the live demo ("Let's demo Pascal's law!"). HEADLINE: a one-line prompt or hint ("Think about what salt water does for them"). No POINTS. NOTES: what to listen for, or how to run the demo.
+      - TEXT WITHOUT A PICTURE (definitions, a contrast between two ideas, a few labelled numbers): LAYOUT: board notes, 2-4 POINTS written as "Term: short definition" or "Label: number". For a process in order, LAYOUT: statement with 3-6 POINTS, one step each, in order.
+      - TWO OR THREE THINGS SIDE BY SIDE that can be pictured: LAYOUT: scene (cut-outs) or LAYOUT: figure grid (photos with captions), POINTS as "Label | exact thing to picture".
+      - LAYOUTS: use only annotated (no LAYOUT line), scene, profile, figure right, figure left, spotlight, cards, cinematic (at most one per part), figure grid, board notes, statement (3+ points only) and quote. Never comparison, table, timeline, panels, band or gallery.
       - ANALOGY (if requested) where it truly helps: an everyday object or pop-culture link as a scene subject (e.g. "Jaws of Life | hydraulic rescue tool").
 8. TYPE: takeaway. HEADLINE: "Competency Quiz". POINTS: one short question per objective, in order. NOTES: a model answer for each, written as "Question 1 — answer" (never start a notes line with a number and a period).
 9. TYPE: takeaway. HEADLINE: "Big Picture Wrap Up". POINTS: one sentence per objective, in order. CALLOUT: "Questions?".
@@ -2663,7 +2683,7 @@ const REPLAN_SYS = OUTLINE_FORMAT_SPEC + `
 
 You are re-planning ONE topic of a lecture that is otherwise already planned. Write only that topic's slides, as outline slides numbered from 1:
 - First a TYPE: section slide whose HEADLINE is exactly the topic heading given.
-- Then 5-9 TYPE: content slides teaching the topic's objective, in the same style as the rest of the lecture: LAYOUT: scene for 2-6 organisms or objects side by side (POINTS as "Label | exact subject"), LAYOUT: profile for one taxonomic group, the default annotated layout for one subject with 2-4 short labels, series slides (same HEADLINE on consecutive slides) where a concept needs unpacking, and one class question or demo (LAYOUT: statement).
+- Then 5-9 TYPE: content slides teaching the topic's objective, in the same style as the rest of the lecture: LAYOUT: scene for 2-6 organisms or objects side by side (POINTS as "Label | exact subject"), LAYOUT: profile for one taxonomic group, the default annotated layout for one subject with 2-4 short labels, series slides (same HEADLINE on consecutive slides) where a concept needs unpacking, and one class question or demo (LAYOUT: quote, the question in CALLOUT). Use board notes for definitions or labelled numbers without a picture, and never comparison, table, timeline, panels, band or gallery.
 - Every content slide has a CALLOUT bottom line (at most 12 words; about one in four a cliffhanger starting or ending with "…"), short concrete POINTS, and a FIGURE naming the exact subject. Add ROOTS / SAY where a technical term is introduced.
 - Follow the TEACHER'S REQUEST above all.
 - Do not write a title, roadmap, quiz or wrap-up slide, and do not repeat what the other topics already cover.
@@ -3291,9 +3311,9 @@ function listPositions(n, x, y0, w, gap, bottom){
   return out;
 }
 /* a balanced grid of image zones for the gallery layout */
-function galleryZones(n){
+function galleryZones(n, H = 500){
   n = Math.max(1, Math.min(n, 6));
-  const x0 = 80, y0 = 150, W = 1120, H = 500, gap = 18;
+  const x0 = 80, y0 = 150, W = 1120, gap = 18;
   const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
   const rows = Math.ceil(n / cols);
   const w = (W - (cols - 1) * gap) / cols, h = (H - (rows - 1) * gap) / rows;
@@ -3314,14 +3334,14 @@ const LAYOUTS = {
     { key: 'notes',      label: 'Board notes (fill-in)' },
     { key: 'figureLeft', label: 'Figure left' },
     { key: 'spotlight',  label: 'Spotlight' },
-    { key: 'bandTop',    label: 'Image band' },
-    { key: 'panels',     label: 'Numbered panels' },
-    { key: 'comparison', label: 'Two columns' },
-    { key: 'table',      label: 'Table' },
-    { key: 'timeline',   label: 'Timeline' },
+    { key: 'bandTop',    label: 'Image band', retired: true },
+    { key: 'panels',     label: 'Numbered panels', retired: true },
+    { key: 'comparison', label: 'Two columns', retired: true },
+    { key: 'table',      label: 'Table', retired: true },
+    { key: 'timeline',   label: 'Timeline', retired: true },
     { key: 'statement',  label: 'Statement' },
     { key: 'quote',      label: 'Quote' },
-    { key: 'gallery',    label: 'Gallery' },
+    { key: 'gallery',    label: 'Gallery', retired: true },
     { key: 'figureGrid', label: 'Figure grid' },
   ],
   title:    [{ key: 'titleLeft', label: 'Left' }, { key: 'titleCenter', label: 'Centered' }],
@@ -3334,7 +3354,7 @@ function effContentLayout(slide){
   const valid = LAYOUTS.content.map(l => l.key);
   if (slide.layout && valid.includes(slide.layout)) return slide.layout;
   // annotated figure is the go-to for image-first slides; plain text slides fall back to panels
-  return (slide.images.length || slide.figure) ? 'annotated' : 'panels';
+  return (slide.images.length || slide.figure) ? 'annotated' : 'notes';
 }
 
 /* Pick a headline font size (between minFs and maxFs) that keeps `text`
@@ -3407,7 +3427,7 @@ function profileMain(slide){
 function isFillLayout(s){
   if (s.type !== 'content') return false;
   const lay = effContentLayout(s);
-  return lay === 'scene' || lay === 'profile';
+  return lay === 'scene' || lay === 'profile' || lay === 'figureGrid';
 }
 /* the image a label sits beside, on scene / profile slides */
 function labelAnchor(slide, a, i){
@@ -3654,9 +3674,15 @@ function contentLayout(slide){
     out.annStyle = 'caption';
     out.headline = { x: 80, y: 52, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     const m = Math.max(slide.images.length, slide.annotations.length, 1);
-    out.galleryZones = galleryZones(m);
+    out.galleryZones = galleryZones(m, slide.callout ? 430 : 500);
     out.figZones = out.galleryZones;
-    out.anns = out.galleryZones.map(z => ({ x: z.x + 10, y: z.y + z.h - 54, w: z.w - 20, fs: 17 }));
+    // each caption sits on the bottom edge of its own photo (or of its cell until a photo arrives)
+    out.anns = slide.annotations.map((a, i) => {
+      const im = a.img && slide.images.find(x => x.id === a.img);
+      const r = im || out.galleryZones[i % out.galleryZones.length];
+      return { x: r.x + 10, y: r.y + r.h - 54, w: r.w - 20, fs: 19 };
+    });
+    if (slide.callout) out.callout = { x: 80, y: 600, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   }
   // pronunciation / roots under the headline: keep the content clear of them
   if ((slide.roots || slide.say) && out.headline && !['cinematic', 'scene', 'profile', 'quote'].includes(lay) && !out.bigQuote){
@@ -5946,6 +5972,7 @@ function renderLayoutPanel(){
   const opts = LAYOUTS[s.type] || [];
   const curLay = s.type === 'content' ? effContentLayout(s) : (s.layout || (opts[0] && opts[0].key));
   for (const o of opts){
+    if (o.retired && o.key !== curLay) continue;   // layouts we no longer use (kept for old slides)
     const card = el('div', 'layout-card' + (o.key === curLay ? ' current' : ''));
     card.title = o.label + (o.needs === 'image' ? ' — works best with an image' : '');
     card.innerHTML = layoutIcon(o.key);
@@ -5955,7 +5982,7 @@ function renderLayoutPanel(){
   }
   if (s.type !== 'content')
     list.appendChild(el('div', 'layout-note', '',
-      'Switch the slide Type to “Content” for the full set of 14 content layouts.'));
+      'Switch the slide Type to “Content” for the content layouts.'));
 }
 
 function applyLayout(key){
@@ -7020,6 +7047,12 @@ function fillTargets(slide){
       zone: z.insets[i % z.insets.length], filled: !!(a.img && slide.images.some(im => im.id === a.img)) }));
     return t;
   }
+  if (effContentLayout(slide) === 'figureGrid'){
+    // one captioned photo per point, in the grid's cells
+    const zones = galleryZones(Math.max(slide.annotations.length, 1), slide.callout ? 430 : 500);
+    return slide.annotations.map((a, i) => ({ kind: 'grid', i, a, label: a.text, subject: subj(a),
+      zone: zones[i % zones.length], filled: !!(a.img && slide.images.some(im => im.id === a.img)) }));
+  }
   const zones = sceneZonesFor(slide);
   return slide.annotations.map((a, i) => ({ kind: 'subject', i, a, label: a.text, subject: subj(a),
     zone: zones[i % zones.length], filled: !!sceneAnchor(slide, a, i) }));
@@ -7028,6 +7061,7 @@ function nextTarget(slide){ return fillTargets(slide).find(t => !t.filled && t.s
 /* the image currently filling a target */
 function targetImage(slide, t){
   if (t.kind === 'main') return profileMain(slide);
+  if (t.kind === 'grid') return (t.a.img && slide.images.find(im => im.id === t.a.img)) || null;
   if (t.kind === 'inset') return (t.a.img && slide.images.find(im => im.id === t.a.img)) || null;
   return sceneAnchor(slide, t.a, t.i);
 }
@@ -7072,6 +7106,7 @@ async function placeTarget(slide, r, t){
   await embedImage(im);
   if (t.kind === 'main'){ im.main = true; im.border = true; }          // the group's representative: framed
   else if (t.kind === 'inset') im.oval = true;                          // habitat / extreme / close-up: oval
+  else if (t.kind === 'grid'){ if (r.provider === 'textbook') im.border = true; }   // grid cell: the photo as is
   else if (r.provider === 'textbook') im.border = true;                 // evidence: keep the figure whole
   else {
     try {
@@ -11257,7 +11292,7 @@ ${recipe.trim()}
 - Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY (and DRAW in fill-in lectures), each followed by a colon. One of each per slide at most.
 - Each point is its own line starting with "- ". Don't number points (except the objectives, which start "#1.", "#2." inside the "- " line).
 - On the title slide, POINTS lists the syllabus course outcomes this lecture serves, one per line, written as "Outcome 1: <short wording>" (about 10 words at most, no blanks). LectureFlow shows them as a small "Course outcomes" list under the subtitle. Leave POINTS off the title slide if I haven't given you the course outcomes.
-- Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. Use that on purpose on comparison and table slides: "Peregrine: dives on birds in open air" shows "Peregrine" as the heading with the rest as detail. Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
+- Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. On board-notes slides points are shown whole, so "Contaminant: above normal, may or may not harm" stays on one line (keep these to about 10 words). Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
 - Scene and profile points use " | " with a space on both sides: "- Osprey | osprey (Pandion haliaetus) carrying a fish".
 - CALLOUT is one line. HEADLINE is one line.
 - NOTES may run over several lines, but inside NOTES never start a line with "-", "*", "•", "#", a number followed by "." or ")", or a field-like word followed by a colon (Type, Headline, Heading, Title, Layout, Format, Points, Bullets, Content, Callout, Highlight, Quote, Stat, Figure, Image, Visual, Photo, Img, Notes, Roots, Etymology, Say, Pronunciation, Draw, Drawing). Those would be read as new points, fields or slides. Write quiz answers as "Question 1: answer" and lists as sentences.
@@ -11383,21 +11418,20 @@ Reading: Example Textbook, pp. 45–52
    CALLOUT: Sharp eyes find prey long before it sees them
    NOTES: Second slide of a series: same headline, one new idea. Source: p. 47
 10. TYPE: content
-   LAYOUT: statement
-   HEADLINE: Why don't raptors grab prey with their beaks?
-   POINTS:
-   - Think about what the prey does back
+   LAYOUT: quote
+   HEADLINE: Think about what the prey does back
+   CALLOUT: Why don't raptors grab prey with their beaks?
    NOTES: Listen for: the feet keep the face away from bites and struggles. Source: p. 48
 11. TYPE: section
    HEADLINE: Topic 2: Two hunting styles
    FIGURE: peregrine falcon in a steep dive
    NOTES: Source: pp. 49–52
 12. TYPE: content
-   LAYOUT: comparison
+   LAYOUT: figure grid
    HEADLINE: Falcon or osprey?
    POINTS:
-   - Peregrine: dives on birds in open air
-   - Osprey: plunges feet first into water for fish
+   - Peregrine: dives on birds | peregrine falcon in a steep dive
+   - Osprey: plunges for fish | osprey plunging feet first into water
    CALLOUT: Same tools, two completely different hunts
    NOTES: Source: pp. 49–51
 13. TYPE: takeaway
