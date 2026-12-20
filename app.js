@@ -3231,6 +3231,49 @@ function panelGrid(n, hasCallout){
   }
   return rects;
 }
+/* a panel's bold title and (optional) detail line, without repeating the title:
+   "Contaminant" + "Contaminant: above normal…" → detail "above normal…";
+   a label that is just the start of the full point shows the whole point */
+function panelParts(a){
+  const t = (a.text || '').trim(), f = (a.full || '').trim();
+  if (!f || f === t) return { title: t, detail: '' };
+  if (f.toLowerCase().startsWith(t.toLowerCase())){
+    const rest = f.slice(t.length);
+    if (/^\s*[:—–-]\s*/.test(rest)) return { title: t, detail: rest.replace(/^\s*[:—–-]\s*/, '') };
+    return { title: f, detail: '' };
+  }
+  return { title: t, detail: f };
+}
+/* size panel text to the panel and shrink each row of panels to its content,
+   so cards aren't big empty boxes with a line of small print at the top */
+function fitPanels(slide, rects){
+  const anns = slide.annotations;
+  const lines = (txt, w, fs) => Math.max(1, Math.ceil(fillLen(txt) * fs * 0.56 / Math.max(80, w - 44)));
+  let tfs = 30;
+  for (; tfs > 20; tfs -= 2){
+    if (rects.every((r, i) => { const p = panelParts(anns[i] || {}); return lines(p.title, r.w, tfs) <= 3; })) break;
+  }
+  const dfs = Math.max(18, Math.min(21, tfs - 6));
+  const need = rects.map((r, i) => {
+    const p = panelParts(anns[i] || {});
+    return 40 + 30 + lines(p.title, r.w, tfs) * tfs * 1.28 + (p.detail ? 10 + lines(p.detail, r.w, dfs) * dfs * 1.42 : 0);
+  });
+  const rowsY = [...new Set(rects.map(r => r.y))].sort((a, b) => a - b);
+  const rowH = rowsY.map(y => Math.max(110, ...rects.map((r, i) => r.y === y ? Math.min(r.h, need[i]) : 0)));
+  const y0 = rowsY[0] || 168, gap = 20, ys = {};
+  let y = y0; rowsY.forEach((ry, k) => { ys[ry] = y; y += rowH[k] + gap; });
+  return rects.map(r => ({ ...r, y: ys[r.y], h: rowH[rowsY.indexOf(r.y)], tfs, dfs }));
+}
+/* points as plain stacked lines in a column, largest size that fits */
+function stackLines(anns, x, top, w, bottom, maxFs, minFs){
+  const hOf = (a, f) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((w - 10) / (f * 0.56)))) * f * 1.4;
+  let f = maxFs;
+  for (; f > minFs; f -= 2){
+    if (top + anns.reduce((t, a) => t + hOf(a, f), 0) + Math.max(0, anns.length - 1) * f * 0.8 <= bottom) break;
+  }
+  let y = top;
+  return anns.map(a => { const r = { x, y: Math.round(y), w, fs: f }; y += hOf(a, f) + f * 0.8; return r; });
+}
 /* stacked list of label positions inside a column */
 function listPositions(n, x, y0, w, gap, bottom){
   n = Math.max(1, n); gap = gap || 18; bottom = bottom || 640;
@@ -3398,9 +3441,10 @@ function effBottomStyle(slide, deck){
    DOM renderer and the PPTX exporter so every layout looks the same everywhere. */
 function contentLayout(slide){
   const n = slide.annotations.length;
-  const lay = effContentLayout(slide);
+  let lay = effContentLayout(slide);
+  if (!slide.images.length && ['annotated', 'cards', 'cinematic', 'spotlight'].includes(lay)) lay = 'figureRight';
   const head = slide.headline || 'Slide headline';
-  const out = { lay, annStyle: 'label', anns: [], headline: { x: 80, y: 64, w: 1120, fs: fitHeadlineFS(head, 1120, 38, 24) },
+  const out = { lay, annStyle: 'label', anns: [], headline: { x: 80, y: 64, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) },
                 callout: null, figZones: [{ ...FIGZONE }], wantFigure: true, connectors: false,
                 bigQuote: false, annDetail: true };
 
@@ -3414,10 +3458,10 @@ function contentLayout(slide){
     if (slide.callout) out.callout = { x: 80, y: 600, w: 940, fs: 21 };
   } else if (lay === 'panels'){
     out.wantFigure = false; out.annStyle = 'panel';
-    out.anns = panelGrid(n, !!slide.callout).map(r => ({ ...r }));
+    out.anns = fitPanels(slide, panelGrid(n, !!slide.callout));
     if (slide.callout){
       const maxY = out.anns.length ? Math.max(...out.anns.map(r => r.y + r.h)) : 600;
-      out.callout = { x: 80, y: Math.min(maxY + 14, 632), w: 1120, fs: 18 };
+      out.callout = { x: 80, y: Math.min(maxY + 24, 632), w: 1120, fs: 22 };
     }
   } else if (lay === 'annotated'){
     // filled "chip" labels stacked in two columns beside the figure, showing
@@ -3430,7 +3474,7 @@ function contentLayout(slide){
     // matching how these decks are actually built by hand. The slide's one big
     // takeaway (CALLOUT, else the last point) becomes the wide bottom banner.
     out.annStyle = 'label'; out.connectors = false; out.annDetail = false;
-    out.headline = { x: 80, y: 60, w: 900, fs: fitHeadlineFS(head, 900, 36, 24) };
+    out.headline = { x: 80, y: 60, w: 900, fs: fitHeadlineFS(head, 900, 40, 24) };
     const chipW = 400;
     out.figZones = [{ x: 290, y: 150, w: 700, h: 452 }];
     const pts = slide.annotations;
@@ -3524,12 +3568,14 @@ function contentLayout(slide){
     }
   } else if (lay === 'figureLeft' || lay === 'figureRight'){
     const imgLeft = lay === 'figureLeft';
-    out.figZones = [{ x: imgLeft ? 80 : 690, y: 168, w: 510, h: 472 }];
-    const tx = imgLeft ? 700 : 80;
-    out.headline = { x: tx, y: 70, w: 500, fs: fitHeadlineFS(head, 500, 33, 20) };
-    out.annStyle = 'list';
-    out.anns = listPositions(n, tx, 180, 500).map(r => ({ ...r, fs: 20 }));
-    if (slide.callout) out.callout = { x: tx, y: 612, w: 500, fs: 17 };
+    // headline across the top; picture on one side, the points as plain lines on the other;
+    // the bottom line runs the full width underneath
+    out.figZones = [{ x: imgLeft ? 80 : 680, y: 160, w: 520, h: slide.callout ? 410 : 480 }];
+    const tx = imgLeft ? 640 : 80;
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
+    out.annStyle = 'list'; out.annDetail = false; out.board = true;
+    out.anns = stackLines(slide.annotations, tx, 176, 560, slide.callout ? 566 : 650, 30, 20);
+    if (slide.callout) out.callout = { x: 80, y: 600, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   } else if (lay === 'spotlight'){
     out.figZones = [{ x: 80, y: 150, w: 620, h: 490 }];
     out.headline = { x: 742, y: 130, w: 458, fs: fitHeadlineFS(head, 458, 40, 24) };
@@ -3538,30 +3584,34 @@ function contentLayout(slide){
     if (slide.callout) out.callout = { x: 742, y: 560, w: 458, fs: 18 };
   } else if (lay === 'bandTop'){
     out.figZones = [{ x: 80, y: 150, w: 1120, h: 286 }];
-    out.headline = { x: 80, y: 56, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
+    out.headline = { x: 80, y: 56, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     out.annStyle = 'panel';
     const cols = Math.min(Math.max(n, 1), 4), gap = 18, w = (1120 - (cols - 1) * gap) / cols;
     out.anns = slide.annotations.map((a, i) => ({ x: 80 + (i % cols) * (w + gap),
       y: 460 + Math.floor(i / cols) * 160, w, h: 150 }));
   } else if (lay === 'comparison'){
     out.wantFigure = false; out.annStyle = 'panel';
-    out.headline = { x: 80, y: 64, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
+    out.headline = { x: 80, y: 64, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     const half = Math.ceil(n / 2), gap = 20, w = 540;
     const rowsPer = Math.max(1, half), h = Math.min(150, (470 - (rowsPer - 1) * 14) / rowsPer);
     out.anns = slide.annotations.map((a, i) => {
       const col = i < half ? 0 : 1, row = i < half ? i : i - half;
       return { x: 80 + col * (w + gap), y: 168 + row * (h + 14), w, h };
     });
-    if (slide.callout) out.callout = { x: 80, y: 650, w: 1120, fs: 16 };
+    out.anns = fitPanels(slide, out.anns);
+    if (slide.callout){
+      const maxY = out.anns.length ? Math.max(...out.anns.map(r => r.y + r.h)) : 600;
+      out.callout = { x: 80, y: Math.min(maxY + 24, 632), w: 1120, fs: 22 };
+    }
   } else if (lay === 'table'){
     // a rows-and-columns table: each point becomes a row with a bold term cell
     // (the short label) and a detail cell (the full text)
     out.wantFigure = false; out.annStyle = 'table';
-    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     if (slide.callout) out.callout = { x: 80, y: 640, w: 1120, fs: 22 };
   } else if (lay === 'timeline'){
     out.wantFigure = false; out.annStyle = 'step';
-    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     out.timelineGeom = roadmapGeom(n);
   } else if (lay === 'statement' && n >= 3){
     // a list of main points / objectives: big numbered full-width lines, no bullets
@@ -3588,18 +3638,32 @@ function contentLayout(slide){
     out.headline = { x: 150, y: 470, w: 980, fs: 22 };  // used as attribution line
   } else if (lay === 'gallery'){
     out.annStyle = 'none';
-    out.headline = { x: 80, y: 52, w: 1120, fs: fitHeadlineFS(head, 1120, 32, 20) };
+    out.headline = { x: 80, y: 52, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     out.galleryZones = galleryZones(Math.max(slide.images.length, 1));
     out.figZones = out.galleryZones;
   } else if (lay === 'figureGrid'){
     // a multi-figure "scene": several photos side by side, each with its own
     // caption label overlaid at the bottom — for comparing specimens, stages, etc.
     out.annStyle = 'caption';
-    out.headline = { x: 80, y: 52, w: 1120, fs: fitHeadlineFS(head, 1120, 32, 20) };
+    out.headline = { x: 80, y: 52, w: 1120, fs: fitHeadlineFS(head, 1120, 40, 24) };
     const m = Math.max(slide.images.length, slide.annotations.length, 1);
     out.galleryZones = galleryZones(m);
     out.figZones = out.galleryZones;
     out.anns = out.galleryZones.map(z => ({ x: z.x + 10, y: z.y + z.h - 54, w: z.w - 20, fs: 17 }));
+  }
+  // pronunciation / roots under the headline: keep the content clear of them
+  if ((slide.roots || slide.say) && out.headline && !['cinematic', 'scene', 'profile', 'quote'].includes(lay) && !out.bigQuote){
+    const hb = out.headline;
+    const headerBottom = hb.y + hb.fs * 1.2 + (slide.say ? 30 : 0) + (slide.roots ? 24 : 0) + 14;
+    const tops = [...(out.anns || []).map(r => r.y), ...(out.wantFigure ? (out.figZones || []).map(z => z.y) : [])].filter(y => y > hb.y);
+    const minTop = tops.length ? Math.min(...tops) : headerBottom;
+    const d = Math.round(headerBottom - minTop);
+    if (d > 0){
+      out.anns = (out.anns || []).map(r => r.y > hb.y ? { ...r, y: r.y + d } : r);
+      if (out.figZones) out.figZones = out.figZones.map(z => z.y > hb.y ? { ...z, y: z.y + d, h: Math.max(120, z.h - d) } : z);
+      if (out.galleryZones) out.galleryZones = out.figZones;
+      if (out.callout && !out.callout.banner) out.callout = { ...out.callout, y: Math.min(out.callout.y + d, 640) };
+    }
   }
   // a bottom line with a blank in it needs to be big enough to write on
   if (out.callout && !out.callout.banner && !out.callout.board && hasFill(slide.callout) && lay !== 'cinematic')
@@ -3886,7 +3950,7 @@ function takeawayRows(slide, deck){
   const n = anns.length, gap = 24, w = Math.min(320, (1120 - (n - 1) * gap) / n), fs = n > 4 ? 17 : (n > 3 ? 18 : 19);
   const cardH = Math.max(...anns.map(a => Math.ceil(fillLen(annDisplayText(a)) / Math.floor((w - 40) / (fs * 0.55))) * fs * 1.35 + 64));
   const cramped = (n > 3 ? 532 : 552) + cardH > 690;
-  if (!deck.fillIn && !cramped) return null;
+  void cramped;
   const top = 200, bottom = slide.callout ? 600 : 664, W = 1040;
   const hOf = (a, f) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((W - 60) / (f * 0.58)))) * f * 1.6;
   let f = 34;
@@ -3973,10 +4037,11 @@ function renderContent(root, slide, deck, pal, dark, opts){
     if (L.annStyle === 'none' || !def) return;
     if (L.annStyle === 'panel'){
       const p = el('div', 'lf-panel', `left:${def.x}px;top:${def.y}px;width:${def.w}px;height:${def.h}px;`);
+      const pp = panelParts(a), tfs = def.tfs || (hasFill(a.text) ? 24 : 22), dfs = def.dfs || 18;
       p.appendChild(el('div', 'serif', `font-size:22px;font-weight:700;color:${accLine};margin-bottom:6px;`, pad2(i + 1)));
-      p.appendChild(editable(elMath('div', '', `font-size:${hasFill(a.text) ? 24 : 19}px;font-weight:650;line-height:1.3;`, a.text), 'ann:' + a.id, opts));
-      if (a.full && a.full.trim() !== a.text.trim())
-        p.appendChild(editable(elMath('div', '', 'font-size:13.5px;opacity:.72;margin-top:6px;line-height:1.4;', a.full), 'annfull:' + a.id, opts));
+      p.appendChild(editable(elMath('div', '', `font-size:${tfs}px;font-weight:650;line-height:1.28;`, pp.title), pp.title === a.text ? 'ann:' + a.id : 'annfull:' + a.id, opts));
+      if (pp.detail)
+        p.appendChild(editable(elMath('div', '', `font-size:${dfs}px;opacity:.78;margin-top:10px;line-height:1.42;`, pp.detail), 'annfull:' + a.id, opts));
       root.appendChild(p);
     } else if (L.annStyle === 'step' || L.annStyle === 'table'){
       // timeline / table rendered separately below
@@ -4059,8 +4124,10 @@ function renderContent(root, slide, deck, pal, dark, opts){
   // suggested-figure hint when no image is placed yet
   if (opts.editor && slide.figure && !slide.images.length && L.annStyle !== 'step' && !L.bigQuote && L.lay !== 'gallery' && L.lay !== 'figureGrid'){
     if (L.wantFigure){
+      // a dashed placeholder filling the picture's spot, so the slide reads as laid out
       const z = L.figZones[0];
-      addFigHint(root, slide, { x: z.x + Math.max(0, (z.w - 360) / 2), y: z.y + Math.max(0, (z.h - 80) / 2), w: Math.min(360, z.w) });
+      if (z.w < 900) addFigHint(root, slide, { x: z.x, y: z.y, w: z.w, h: z.h });
+      else addFigHint(root, slide, { x: z.x + Math.max(0, (z.w - 360) / 2), y: z.y + Math.max(0, (z.h - 80) / 2), w: Math.min(360, z.w) });
     } else if (L.lay === 'panels'){
       addFigHint(root, slide, { x: 870, y: 50, w: 330 });   // tucked top-right above the cards
     }
@@ -4089,15 +4156,16 @@ function renderRootsSay(root, slide, deck, headDef, opts){
   const hb = (slide.boxes && slide.boxes.headline) || {};
   const hx = hb.x != null ? hb.x : headDef.x, hy = hb.y != null ? hb.y : headDef.y;
   const hfs = hb.fs != null ? hb.fs : headDef.fs * textScale;
-  const below = Math.round(hy + hfs * 1.22 + 2);
-  if (roots){
-    const txt = roots.split(/\s*;\s*/).filter(Boolean).join('\n');
-    appendBox(root, withSerif(mkBox(slide, 'roots', { x: hx + 2, y: below, w: 560, fs: 17, z: 6 }, txt,
-      'white-space:pre-line;line-height:1.3;font-weight:400;opacity:.92;', { ...opts, editKey: 'roots' })));
-  }
+  let below = Math.round(hy + hfs * 1.2 + 2);
   if (say){
-    appendBox(root, withSerif(mkBox(slide, 'say', { x: hx, y: below - 4, w: headDef.w, fs: 26, z: 6 }, `(${say})`,
-      'text-align:center;font-weight:400;', { ...opts, editKey: 'say' })));
+    appendBox(root, withSerif(mkBox(slide, 'say', { x: hx + 2, y: below, w: Math.max(headDef.w, 700), fs: 22, z: 6 }, `(${say})`,
+      'font-weight:400;font-style:italic;opacity:.85;white-space:nowrap;', { ...opts, editKey: 'say' })));
+    below += 30;
+  }
+  if (roots){
+    const txt = roots.split(/\s*;\s*/).filter(Boolean).join('   ·   ');
+    appendBox(root, withSerif(mkBox(slide, 'roots', { x: hx + 2, y: below, w: Math.max(headDef.w, 900), fs: 16, z: 6 }, txt,
+      'line-height:1.3;font-weight:400;opacity:.8;', { ...opts, editKey: 'roots' })));
   }
 }
 
@@ -4457,7 +4525,8 @@ function addFigHint(root, slide, def){
   const o = (slide.boxes && slide.boxes.fig) || {};
   if (o.hidden) return;
   const x = o.x != null ? o.x : def.x, y = o.y != null ? o.y : def.y, w = o.w != null ? o.w : def.w;
-  const hint = el('div', 'lf-fighint lf-box', `position:absolute;left:${x}px;top:${y}px;width:${w}px;z-index:6;`);
+  const hint = el('div', 'lf-fighint lf-box', `position:absolute;left:${x}px;top:${y}px;width:${w}px;z-index:6;`
+    + (def.h && o.y == null ? `height:${def.h}px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;text-align:center;` : ''));
   hint.dataset.box = 'fig';
   hint.dataset.sel = 'box:fig';
   hint.dataset.fighint = '1';
@@ -9617,9 +9686,11 @@ async function exportPPTX(opts = {}){
               sl.addShape('roundRect', { x: I(x), y: I(y), w: I(w), h: I(def.h || 120), rectRadius: 0.06,
                 fill: bgFill(a, dark ? '22303E' : 'FFFFFF'), line: { color: dark ? '3A4A5C' : 'E2E9EF', width: 0.75 } });
               T(pad2(i + 1), { x: I(x + 16), y: I(y + 10), w: I(70), h: I(30), fontFace: SERIF, fontSize: 14, bold: true, color: acc });
-              T(a.text, { x: I(x + 16), y: I(y + 40), w: I(w - 32), h: I(36), fontSize: 12.5, bold: true, align: a.align, ...textColor(a) });
-              if (a.full && a.full.trim() !== a.text.trim())
-                T(a.full, { x: I(x + 16), y: I(y + 76), w: I(w - 32), h: I(Math.max(24, (def.h || 120) - 86)), fontSize: 10, color: dark ? 'AABBCB' : '5B6B7C', align: a.align, ...textColor(a) });
+              const pp = panelParts(a), tfs = def.tfs || 22, dfs = def.dfs || 18;
+              const tH = Math.ceil(fillLen(pp.title) * tfs * 0.56 / Math.max(80, w - 44)) * tfs * 1.3 + 6;
+              T(pp.title, { x: I(x + 16), y: I(y + 44), w: I(w - 32), h: I(tH), fontSize: pt(tfs), bold: true, valign: 'top', align: a.align, ...textColor(a) });
+              if (pp.detail)
+                T(pp.detail, { x: I(x + 16), y: I(y + 50 + tH), w: I(w - 32), h: I(Math.max(24, (def.h || 120) - 60 - tH)), fontSize: pt(dfs), valign: 'top', color: dark ? 'AABBCB' : '5B6B7C', align: a.align, ...textColor(a) });
             } else if (L.annStyle === 'card'){
               // discrete bordered card with a numbered badge, like .lf-anncard
               const badgeD = 26;
