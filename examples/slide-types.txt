@@ -1,0 +1,60 @@
+LECTUREFLOW SLIDE TYPES: the approved set (quick reference for the planner chat)
+
+Use ONLY the slide types and layouts below. Mix them: no more than 2-3 slides in a
+row with the same layout.
+
+STRUCTURE SLIDES (TYPE: ...)
+- title      HEADLINE = lecture title, CALLOUT = subtitle. Optional POINTS = course
+             outcomes ("Outcome 1: ..."). LAYOUT: centered for a centered title.
+- roadmap    POINTS = the lecture's parts in order, ending with "Quick Quiz".
+             6+ parts go into two columns automatically.
+- section    HEADLINE = the part's name. LAYOUT: centered for a centered divider.
+- takeaway   With POINTS: numbered lines (Competency Quiz, Big Picture Wrap Up).
+             With no POINTS: one big centered sentence in HEADLINE, CALLOUT under it.
+             LAYOUT: quote: the CALLOUT shown large in italics, HEADLINE small beneath.
+
+CONTENT LAYOUTS (TYPE: content, LAYOUT: ...)
+Picture-led (LectureFlow finds the pictures):
+- (no LAYOUT line) annotated   One big picture (FIGURE) with 2-4 short labels around it.
+- scene         2-6 organisms or objects as cut-outs, each labelled.
+                POINTS as "Label | exact thing to picture".
+- profile       One taxonomic group: FIGURE = big main photo; 2-3 POINTS as oval
+                insets "Label | what to picture"; SAY for the formal name.
+- figure right  Points as plain lines on the left, picture on the right.
+- figure left   Picture on the left, points on the right.
+- spotlight     One large picture with up to 3 big points beside it.
+- cards         Picture with the points as numbered cards.
+- cinematic     Full-bleed photo with the text over it. At most one per part.
+- figure grid   2-4 photos side by side, each captioned.
+                POINTS as "Caption | exact thing to picture". Use it to compare
+                things you can see (two species, before/after, stages).
+
+Text-led:
+- board notes   Each point a big full-width line; an optional FIGURE shows on the
+                right. Use it for definitions ("Contaminant: above normal, may or
+                may not harm"), contrasts between ideas, and labelled numbers
+                ("Lead: 97% from people"). Points are shown whole (about 10 words).
+- statement     ONLY with 3 or more points, shown as big numbered lines:
+                Lecture Objectives / Main Points (each "#1. ..."), or the steps of
+                a process in order.
+- quote         One sentence large and centered, in CALLOUT; HEADLINE is the small
+                line under it. A real quotation (HEADLINE = who said it), or a
+                question to the class (HEADLINE = a hint, e.g. "Use the window to
+                defend your answer").
+
+DO NOT USE: comparison, table, timeline, panels, band, gallery, or statement with
+only 1-2 points. Instead:
+- two things you can picture side by side -> scene or figure grid
+- two ideas or definitions side by side   -> board notes ("Term: definition")
+- a few labelled numbers (data)            -> board notes, or an annotated figure of
+                                              the textbook's table (FIGURE: Table 1.1 ...)
+- a sequence, cycle or history             -> statement (numbered steps) or a series
+- a class question or demo                 -> quote (question in CALLOUT)
+
+EXTRAS ANY CONTENT SLIDE CAN USE
+- CALLOUT     The one-sentence bottom line.
+- SAY         Pronunciation guide ("ee-koh-tok-sih-KOL-uh-jee").
+- ROOTS       Greek/Latin roots ("oikos (OY-kos) 'house'; logos (LOH-gos) 'study'").
+- NOTES       Speaker notes.
+- Series      Consecutive slides with the same HEADLINE, each adding one idea.
+- Fill-in mode only: [[ ]] fill-ins and DRAW (see the main instructions).
