@@ -198,7 +198,8 @@ const SLIDE_CSS = `
 .slide .lf-ann.lf-chip:not(.lf-takeaway-banner){width:fit-content;min-width:80px}
 .slide .lf-ann.lf-chip::before{display:none}
 /* board-notes layout (fill-in decks): full-width lines with room to write */
-.slide .lf-ann.lf-notes-pt{line-height:1.6;font-weight:600;padding-left:24px}
+.slide .lf-ann.lf-notes-pt{line-height:1.6;font-weight:600;padding-left:0}
+.slide .lf-ann.lf-notes-pt:not(.lf-take-row)::before{display:none}
 .slide .lf-ann.lf-notes-pt::before{position:absolute;left:0;top:.72em;width:12px;height:12px;margin:0;border-radius:50%}
 /* whole-point annotations: open writing space on the projector (no rule, bullet or box) */
 .slide.fv-projector .lf-annot::before{visibility:hidden}
@@ -3150,6 +3151,8 @@ function estimateAnnH(text){
 }
 // the full original point if there is one, else the (already short) text —
 // used by the Annotated figure chips, which auto-size to show the whole point
+/* "#1. Text" / "1) Text" → "Text" (numbered rows draw their own number) */
+function stripLeadNum(t){ return String(t || '').replace(/^\s*#?\d{1,2}[.)]\s+/, ''); }
 function annDisplayText(a){
   return (a.full && a.full.trim()) ? a.full : a.text;
 }
@@ -3555,17 +3558,31 @@ function contentLayout(slide){
     // (the short label) and a detail cell (the full text)
     out.wantFigure = false; out.annStyle = 'table';
     out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
-    if (slide.callout) out.callout = { x: 80, y: 648, w: 1120, fs: 16 };
+    if (slide.callout) out.callout = { x: 80, y: 640, w: 1120, fs: 22 };
   } else if (lay === 'timeline'){
     out.wantFigure = false; out.annStyle = 'step';
     out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 33, 20) };
     out.timelineGeom = roadmapGeom(n);
+  } else if (lay === 'statement' && n >= 3){
+    // a list of main points / objectives: big numbered full-width lines, no bullets
+    out.wantFigure = false; out.annStyle = 'list'; out.annDetail = false; out.board = true; out.numbered = true;
+    out.headline = { x: 80, y: 60, w: 1120, fs: fitHeadlineFS(head, 1120, 42, 28) };
+    const top = 176, bottom = slide.callout ? 572 : 650, W = 1060;
+    const hOf = (a, f) => Math.max(1, Math.ceil(fillLen(stripLeadNum(annDisplayText(a))) / Math.floor((W - 70) / (f * 0.58)))) * f * 1.5;
+    let f = 36;
+    for (; f > 20; f -= 2){
+      const tot = slide.annotations.reduce((t, a) => t + hOf(a, f), 0) + (n - 1) * f * 0.75;
+      if (top + tot <= bottom) break;
+    }
+    let y = top;
+    out.anns = slide.annotations.map(a => { const r = { x: 100, y: Math.round(y), w: W, fs: f }; y += hOf(a, f) + f * 0.75; return r; });
+    if (slide.callout) out.callout = { x: 80, y: 596, w: 1120, fs: fillLen(slide.callout) > 70 ? 24 : 28, board: true };
   } else if (lay === 'statement'){
-    out.wantFigure = false; out.annStyle = 'list'; out.annDetail = false;
+    out.wantFigure = false; out.annStyle = 'list'; out.annDetail = false; out.board = true;
     out.headline = { x: 96, y: 150, w: 760, fs: fitHeadlineFS(head, 760, 52, 32) };
     const bottom = slide.callout ? 568 : 632;
-    out.anns = listPositions(Math.min(n, 6), 96, 332, 700, 14, bottom).map(r => ({ ...r, fs: n > 4 ? 18 : 19 }));
-    if (slide.callout) out.callout = { x: 96, y: 590, w: 1000, fs: 19 };
+    out.anns = listPositions(Math.min(n, 6), 96, 332, 900, 18, bottom).map(r => ({ ...r, fs: 28 }));
+    if (slide.callout) out.callout = { x: 96, y: 590, w: 1000, fs: 24 };
   } else if (lay === 'quote'){
     out.wantFigure = false; out.annStyle = 'none'; out.bigQuote = true;
     out.headline = { x: 150, y: 470, w: 980, fs: 22 };  // used as attribution line
@@ -3590,12 +3607,19 @@ function contentLayout(slide){
   return out;
 }
 
-function roadmapGeom(n){
+function roadmapGeom(n, split = false){
   if (n <= 1) return { horizontal: true, stops: [{ cx: 640, cy: 410 }] };
   if (n <= 5){
     const x0 = 170, x1 = 1110, cy = 410;
     return { horizontal: true,
       stops: Array.from({ length: n }, (_, i) => ({ cx: x0 + i * ((x1 - x0) / (n - 1)), cy })) };
+  }
+  if (split){
+    // roadmap with 6+ stops: two columns, so nothing runs off the bottom
+    const per = Math.ceil(n / 2), y0 = 215, step = Math.min(135, 400 / Math.max(1, per - 1));
+    return { horizontal: false, twoCol: true,
+      stops: Array.from({ length: n }, (_, i) => { const col = i < per ? 0 : 1, row = col ? i - per : i;
+        return { cx: col ? 690 : 150, cy: y0 + row * step, col }; }) };
   }
   const y0 = 185, y1 = 655, x = 185;
   return { horizontal: false,
@@ -3786,12 +3810,13 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
       'Add POINTS in the outline (or ＋ Label) to build the roadmap.'));
     return;
   }
-  const g = roadmapGeom(anns.length);
+  const g = roadmapGeom(anns.length, true);
   const mid = `lfarrow-${slide.id}`;
   let lines = `<defs><marker id="${mid}" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
     <path d="M1 1 L8 4.5 L1 8" fill="none" stroke="${pal.accent}" stroke-width="1.6"/></marker></defs>`;
   for (let i = 0; i < g.stops.length - 1; i++){
     const a = g.stops[i], b = g.stops[i + 1];
+    if (a.col !== b.col) continue;
     if (g.horizontal)
       lines += `<line x1="${a.cx + 53}" y1="${a.cy}" x2="${b.cx - 56}" y2="${a.cy}"
         stroke="${pal.accent}" stroke-width="2" opacity=".8" marker-end="url(#${mid})"/>`;
@@ -3808,7 +3833,7 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
     const fade = hi != null && !here ? 'opacity:.45;' : '';
     const circStyle = here
       ? `background:${pal.accent};border:2.5px solid ${pal.accent};color:#0b1220;`
-      : `border:2.5px solid ${pal.accent};color:${pal.accent2};${fade}`;
+      : `border:2.5px solid ${pal.accent};color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:700;${fade}`;
     const circ = el('div', 'serif', `position:absolute;z-index:6;left:${st.cx - r}px;top:${st.cy - r}px;
       width:${r * 2}px;height:${r * 2}px;border-radius:50%;
       display:flex;align-items:center;justify-content:center;
@@ -3825,8 +3850,8 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
     const lbl = g.horizontal
       ? elMath('div', '', `position:absolute;z-index:6;left:${st.cx - 100}px;top:${st.cy + 58}px;width:200px;
           text-align:center;font-size:18px;font-weight:600;line-height:1.3;${fade}`, a.text)
-      : elMath('div', '', `position:absolute;z-index:6;left:${st.cx + 58}px;top:${st.cy - 16}px;width:900px;
-          font-size:21px;font-weight:600;line-height:1.3;${fade}`, a.text);
+      : elMath('div', '', `position:absolute;z-index:6;left:${st.cx + 50}px;top:${st.cy - 18}px;width:${g.twoCol ? 440 : 900}px;
+          font-size:${g.twoCol ? 25 : 21}px;font-weight:600;line-height:1.25;${fade}`, annDisplayText(a));
     root.appendChild(editable(lbl, 'ann:' + a.id, opts));
   });
 }
@@ -3864,7 +3889,7 @@ function takeawayRows(slide, deck){
   if (!deck.fillIn && !cramped) return null;
   const top = 200, bottom = slide.callout ? 600 : 664, W = 1040;
   const hOf = (a, f) => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.floor((W - 60) / (f * 0.58)))) * f * 1.6;
-  let f = 30;
+  let f = 34;
   for (; f > 18; f -= 2){
     const tot = anns.reduce((t, a) => t + hOf(a, f), 0) + (n - 1) * f * 0.7;
     if (top + tot <= bottom) break;
@@ -3983,7 +4008,8 @@ function renderContent(root, slide, deck, pal, dark, opts){
       renderAnnBox(root, slide, a, i, openDef, opts, L.annDetail, 0, extra, !L.scene);
     } else {
       // 'list' → movable annotation box, no chip background
-      renderAnnBox(root, slide, a, i, def, opts, L.annDetail, 0, L.board ? 'lf-notes-pt' : '', !!L.board);
+      renderAnnBox(root, slide, a, i, def, opts, L.annDetail, 0, L.board ? (L.numbered ? 'lf-notes-pt lf-take-row' : 'lf-notes-pt') : '', !!L.board);
+      if (L.numbered && root.lastElementChild) root.lastElementChild.dataset.num = i + 1;
     }
   });
 
@@ -4114,7 +4140,8 @@ function renderAnnBox(root, slide, a, i, def, opts, showDetail = true, cardNum =
     return;
   }
   const hasFull = a.full && a.full.trim() && a.full.trim() !== a.text.trim();
-  const mainText = (useFull && hasFull) ? a.full : a.text;
+  let mainText = (useFull && hasFull) ? a.full : a.text;
+  if (extraCls.includes('lf-take-row')) mainText = stripLeadNum(mainText);
   const mainKey = (useFull && hasFull) ? 'annfull:' + a.id : 'ann:' + a.id;
   node.appendChild(editable(elMath('div', 'lf-ann-text', '', mainText), mainKey, opts));
   if (showDetail && hasFull)
@@ -9417,14 +9444,14 @@ async function exportPPTX(opts = {}){
     }
     else if (s.type === 'roadmap'){
       T(s.headline || 'Roadmap', { x: I(96), y: I(60), w: I(1000), h: I(70), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || 'Roadmap', 1000, 46, 30)), bold: true });
-      const g = roadmapGeom(s.annotations.length);
+      const g = roadmapGeom(s.annotations.length, true);
       const hi = s.recapHighlight;
       s.annotations.forEach((a, i) => {
         const st = g.stops[i], r = g.horizontal ? 38 : 27;
         const here = hi != null && i === hi;
         sl.addText(String(i + 1), { shape: 'ellipse', x: I(st.cx - r), y: I(st.cy - r), w: I(r * 2), h: I(r * 2),
           align: 'center', fontFace: SERIF, fontSize: g.horizontal ? 20 : 15,
-          color: here ? '0B1220' : C(pal.accent2),
+          color: here ? '0B1220' : C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), bold: true,
           line: { color: accBar, width: 2 },
           fill: { color: here ? C(pal.accent) : C(dark ? pal.darkSolid : pal.lightSolid) } });
         if (here)
@@ -9435,8 +9462,8 @@ async function exportPPTX(opts = {}){
         if (g.horizontal)
           T(a.text, { x: I(st.cx - 100), y: I(st.cy + 56), w: I(200), h: I(110), align: 'center', fontSize: 12.5, bold: true, ...lblOpts });
         else
-          T(a.text, { x: I(st.cx + 56), y: I(st.cy - 18), w: I(920), h: I(44), fontSize: 14.5, bold: true, ...lblOpts });
-        if (i < g.stops.length - 1){
+          T(annDisplayText(a), { x: I(st.cx + 50), y: I(st.cy - 20), w: I(g.twoCol ? 440 : 920), h: I(g.twoCol ? 70 : 44), fontSize: g.twoCol ? 17 : 14.5, bold: true, valign: 'top', ...lblOpts });
+        if (i < g.stops.length - 1 && g.stops[i + 1].col === st.col){
           const b = g.stops[i + 1];
           if (g.horizontal) addLine(sl, st.cx + 50, st.cy, b.cx - 54, st.cy, { arrow: true, color: pal.accent });
           else addLine(sl, st.cx, st.cy + 34, st.cx, b.cy - 38, { arrow: true, color: pal.accent });
@@ -9451,7 +9478,26 @@ async function exportPPTX(opts = {}){
       T(s.headline || 'Section', { x: I(96), y: I(296), w: I(840), h: I(170), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || 'Section', 840, 62, 38) * TS), bold: true, align: boxAlign('headline'), ...colorOpts(boxObj('headline')) });
     }
     else if (s.type === 'takeaway'){
-      if (s.layout === 'takeawayQuote'){
+      const tRows = takeawayRows(s, deck);
+      if (tRows){
+        // numbered full-width lines (as on screen)
+        const chipW = 168;
+        sl.addShape('roundRect', { x: I(640 - chipW / 2), y: I(50), w: I(chipW), h: I(30), rectRadius: 0.5, fill: { color: accBar } });
+        T('KEY TAKEAWAY', { x: I(640 - chipW / 2), y: I(50), w: I(chipW), h: I(30), align: 'center', valign: 'middle',
+          fontSize: 10, charSpacing: 3, bold: true, color: '06222F' });
+        const ht = s.headline || 'Key takeaways';
+        T(ht, { x: I(150), y: I(96), w: I(980), h: I(70), align: 'center', fontFace: SERIF, fontSize: pt(fitHeadlineFS(ht, 980, 46, 30)), bold: true });
+        s.annotations.forEach((a, i) => {
+          const r = tRows[i]; if (!r) return;
+          const d = Math.round(r.fs * 0.95);
+          sl.addText(String(i + 1), { shape: 'ellipse', x: I(r.x), y: I(r.y + r.fs * 0.3), w: I(d), h: I(d), align: 'center', valign: 'middle',
+            fontSize: Math.max(9, pt(r.fs * 0.5)), bold: true, color: 'FFFFFF', fill: { color: accBar }, line: { type: 'none' } });
+          const t = stripLeadNum(annDisplayText(a));
+          T(t, { x: I(r.x + 46), y: I(r.y), w: I(r.w - 46), h: I(chipBoxH(t, r.w - 46, r.fs, 6)), fontSize: pt(r.fs), bold: true, valign: 'top' });
+        });
+        if (s.callout) T(s.callout, { x: I(120), y: I(616), w: I(1040), h: I(50), fontSize: pt(24), italic: true, align: 'center', color: dark ? 'B9C8D6' : '5B6B7C' });
+      }
+      else if (s.layout === 'takeawayQuote'){
         T(s.callout || s.headline || '', { x: I(150), y: I(210), w: I(980), h: I(220), align: boxAlign('callout') || 'center',
           fontFace: SERIF, fontSize: 26 * TS, italic: true, bold: true, ...colorOpts(boxObj('callout')) });
         T(s.headline || '', { x: I(200), y: I(470), w: I(880), h: I(40), align: boxAlign('headline') || 'center', fontSize: 13 * TS, color: dark ? '9FB2C4' : '5B6B7C', ...colorOpts(boxObj('headline')) });
@@ -9627,6 +9673,11 @@ async function exportPPTX(opts = {}){
             } else {
               // list — accent bar + text (a whole-point annotation is open space on the projector)
               if (isAnnotationPoint(a) && fv === 'projector') return;
+              if (L.board){
+                const t = L.numbered ? (i + 1) + '.  ' + stripLeadNum(annDisplayText(a)) : annDisplayText(a);
+                T(t, { x: I(x), y: I(y), w: I(w), h: I(chipBoxH(t, w, fs, 6)), fontSize: pt(fs), bold: true, valign: 'top', align: a.align, ...colorOpts(a) });
+                return;
+              }
               sl.addShape('rect', { x: I(x), y: I(y), w: I(22), h: I(3), fill: { color: acc } });
               const labelH = estimateAnnH(a.text);
               T(a.text, { x: I(x - 2), y: I(y + 8), w: I(w + 6), h: I(labelH), fontSize: pt(fs), bold: true, valign: 'top', align: a.align, ...colorOpts(a) });
