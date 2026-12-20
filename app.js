@@ -1329,8 +1329,15 @@ function normType(s){
 
 /* map a free-text LAYOUT: hint to a content-layout key (or null if unrecognized,
    in which case effContentLayout() picks the default) */
-function normLayoutName(s){
+function normLayoutName(s, type){
   s = (s || '').toLowerCase().trim();
+  // structure slides have their own variants
+  if (type === 'title') return /cent/.test(s) ? 'titleCenter' : /left/.test(s) ? 'titleLeft' : null;
+  if (type === 'section') return /cent/.test(s) ? 'sectionCenter' : /left/.test(s) ? 'sectionLeft' : null;
+  if (type === 'takeaway') return /quote/.test(s) ? 'takeawayQuote' : /cent/.test(s) ? 'takeawayCenter' : null;
+  if (/board|^notes$|fill.?in/.test(s)) return 'notes';
+  if (/^annotated|^default$/.test(s)) return 'annotated';
+  if (/^galler/.test(s)) return 'gallery';
   if (/\btable\b|chalk table|matrix|rows and columns/.test(s)) return 'table';
   if (/compar|versus|vs\b|two col|contrast/.test(s)) return 'comparison';
   if (/time|step|process|sequence|chronolog|stages?/.test(s)) return 'timeline';
@@ -1499,7 +1506,7 @@ function parseOutline(text){
     let m;
     if ((m = line.match(F.type)))     { s.type = normType(m[1]); mode = null; return true; }
     if ((m = line.match(F.headline))) { s.headline = m[1].trim(); mode = null; return true; }
-    if ((m = line.match(F.layout)))   { s.layout = normLayoutName(m[1]); mode = null; return true; }
+    if ((m = line.match(F.layout)))   { s.layout = normLayoutName(m[1], s.type); mode = null; return true; }
     if ((m = line.match(F.points)))   { mode = 'points'; const rest = m[1].trim();
                                         if (rest && !/^$/.test(rest)) { const b = rest.match(BULLET); s.points.push(b ? b[1] : rest); }
                                         return true; }
@@ -4509,7 +4516,7 @@ function renderTimeline(root, slide, pal, dark, g, opts){
     const r = g.horizontal ? 36 : 26;
     root.appendChild(el('div', 'serif', `position:absolute;z-index:6;left:${st.cx - r}px;top:${st.cy - r}px;
       width:${r * 2}px;height:${r * 2}px;border:2.5px solid ${pal.accent};border-radius:50%;
-      display:flex;align-items:center;justify-content:center;font-size:${g.horizontal ? 28 : 20}px;color:${pal.accent2};`, String(i + 1)));
+      display:flex;align-items:center;justify-content:center;font-size:${g.horizontal ? 28 : 20}px;font-weight:700;color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};`, String(i + 1)));
     const lbl = g.horizontal
       ? elMath('div', '', `position:absolute;z-index:6;left:${st.cx - 100}px;top:${st.cy + 54}px;width:200px;text-align:center;font-size:17px;font-weight:600;line-height:1.3;`, a.text)
       : elMath('div', '', `position:absolute;z-index:6;left:${st.cx + 54}px;top:${st.cy - 14}px;width:900px;font-size:20px;font-weight:600;line-height:1.3;`, a.text);
