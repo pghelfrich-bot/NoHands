@@ -1541,13 +1541,18 @@ function parseOutline(text){
   for (const sl of deck.slides){
     unfill(sl, 'headline', 'HEADLINE'); unfill(sl, 'notes', 'NOTES'); unfill(sl, 'figure', 'FIGURE');
     if (!fills){ sl.callout = stripFill(sl.callout); sl.points = (sl.points || []).map(stripFill); }
+    // title slide POINTS = the course outcomes this lecture serves: plain, never blanks
+    if (sl.type === 'title' && (sl.points || []).some(t => /\[\[|\]\]/.test(t))){
+      sl.points = sl.points.map(stripFill);
+      if (fills) deck.fillWarnings.push({ id: sl.id, msg: 'Course outcomes on the title slide can\'t have blanks; brackets removed' });
+    }
     if (sl.headline) sl.headline = fix(sl.headline);
     if (sl.callout)  sl.callout  = fix(sl.callout);
     if (sl.figure)   sl.figure   = fix(sl.figure);
     if (sl.notes)    sl.notes    = fix(sl.notes);
     // keep whole lines where a cut-off reads wrong: scene names, quiz questions,
     // wrap-up sentences and the lecture objectives
-    const isScene = sl.layout === 'scene' || sl.type === 'takeaway' || /\bobjectives?\b/i.test(sl.headline || '');
+    const isScene = sl.layout === 'scene' || sl.type === 'takeaway' || sl.type === 'title' || /\bobjectives?\b/i.test(sl.headline || '');
     sl.annotations = (sl.points || []).map(raw => {
       // "Label | what to picture" — the part after | is the image subject to search for
       const bar = raw.split(/\s+\|\s+/);
@@ -3629,27 +3634,57 @@ function mkBox(slide, key, def, content, css, opts){
   return node;
 }
 
+/* course outcomes listed on the title slide (its POINTS), plain in every version */
+function titleOutcomes(slide){
+  return (slide.annotations || []).map(a => stripFill(((a.full && a.full.trim()) || a.text || '').trim())).filter(Boolean);
+}
+/* title-slide geometry: moved up to make room when it lists course outcomes */
+function titleGeom(slide){
+  const outs = titleOutcomes(slide);
+  if (!outs.length) return { up: 0, outs, outY: 0, presY: 470, fs: 0, lh: 0 };
+  const fs = outs.length > 5 ? 15 : 17, lh = Math.round(fs * 1.4);
+  const up = 112;
+  const outY = (slide.callout ? 392 + 56 : 392) - up;
+  const end = outY + 24 + outs.length * lh;
+  return { up, outs, outY, fs, lh, presY: Math.max(470 - up, end + 16) };
+}
 function renderTitle(root, slide, deck, pal, dark, opts){
   const centered = slide.layout === 'titleCenter';
   const kicker = deck.date || 'Lecture';
+  const G = titleGeom(slide), up = G.up;
   const kx = centered ? 140 : 96, kw = centered ? 1000 : 1010;
   const ta = centered ? 'text-align:center;' : '';
-  appendBox(root, mkBox(slide, 'kicker', { x: kx, y: 232, w: kw, fs: 16, z: 5 }, kicker,
+  appendBox(root, mkBox(slide, 'kicker', { x: kx, y: 232 - up, w: kw, fs: 16, z: 5 }, kicker,
     `letter-spacing:3.5px;text-transform:uppercase;opacity:.8;color:${pal.accent2};font-weight:600;${ta}`,
     { ...opts, editKey: 'date' }));
-  root.appendChild(el('div', '', `position:absolute;left:${centered ? 608 : 96}px;top:272px;width:64px;height:5px;
+  root.appendChild(el('div', '', `position:absolute;left:${centered ? 608 : 96}px;top:${272 - up}px;width:64px;height:5px;
     border-radius:3px;background:${pal.accent};z-index:5;`));
   const txt = slide.headline || deck.title;
   appendBox(root, withSerif(mkBox(slide, 'headline',
-    { x: centered ? 140 : 96, y: 292, w: 1000, fs: fitHeadlineFS(txt, 1000, 74, 44), z: 5 },
+    { x: centered ? 140 : 96, y: 292 - up, w: 1000, fs: fitHeadlineFS(txt, 1000, 74, 44), z: 5 },
     txt, `line-height:1.06;font-weight:600;${ta}`, opts)));
   // optional subtitle (the title slide's CALLOUT), e.g. "Natural History, Physiology, & Ecology"
   if (slide.callout){
-    appendBox(root, withSerif(mkBox(slide, 'callout', { x: centered ? 140 : 96, y: 392, w: 1000, fs: 32, z: 5 },
+    appendBox(root, withSerif(mkBox(slide, 'callout', { x: centered ? 140 : 96, y: 392 - up, w: 1000, fs: 32, z: 5 },
       slide.callout, `line-height:1.2;font-weight:400;${ta}`, { ...opts, editKey: 'callout' })));
   }
+  if (G.outs.length){
+    // small plain list under the subtitle
+    const box = mkBox(slide, 'outcomes', { x: centered ? 140 : 96, y: G.outY, w: 1000, fs: G.fs, z: 5 }, null,
+      `line-height:1.4;${ta}`, { ...opts, editor: false });
+    if (box){
+      box.appendChild(el('div', '', `font-size:12px;letter-spacing:2.5px;text-transform:uppercase;font-weight:700;opacity:.8;color:${dark ? pal.accent2 : pal.accentInk};margin-bottom:6px;`, 'Course outcomes'));
+      (slide.annotations || []).forEach(a => {
+        const t = stripFill(((a.full && a.full.trim()) || a.text || '').trim());
+        if (!t) return;
+        const line = elMath('div', '', `opacity:.88;height:${G.lh}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`, t);
+        box.appendChild(editable(line, 'ann:' + a.id, opts));
+      });
+      appendBox(root, box);
+    }
+  }
   if (deck.presenter || opts.editor){
-    appendBox(root, mkBox(slide, 'presenter', { x: centered ? 140 : 96, y: 470, w: centered ? 1000 : 900, fs: 22, z: 5 },
+    appendBox(root, mkBox(slide, 'presenter', { x: centered ? 140 : 96, y: G.presY, w: centered ? 1000 : 900, fs: 22, z: 5 },
       deck.presenter || 'Presenter name', `opacity:.78;${ta}`, { ...opts, editKey: 'presenter' }));
   }
 }
@@ -8785,7 +8820,11 @@ function buildHandoutHTML(deck){
   let seenSection = false;
   const sections = [];
   for (const s of deck.slides){
-    if (s.type === 'title') continue;                 // becomes the document h1
+    if (s.type === 'title'){                          // becomes the document h1
+      const outs = titleOutcomes(s);
+      if (outs.length) sections.push(`<section><h2>Course outcomes</h2><ul>${outs.map(o => `<li>${esc(o)}</li>`).join('')}</ul></section>`);
+      continue;
+    }
     let body = '';
     if (s.type === 'section'){
       seenSection = true;
@@ -9001,6 +9040,7 @@ function slidePlainText(s, deck){
   if (s.say) parts.push(`(${s.say})`);
   const roots = effRoots(s, deck);
   if (roots) parts.push(roots);
+  if (s.type === 'title' && titleOutcomes(s).length) parts.push('Course outcomes:');
   for (const a of s.annotations || []) parts.push(a.full && a.full.trim() ? a.full : a.text);
   if (s.type !== 'title') parts.push(s.callout);
   for (const t of s.texts || []) parts.push(t.text);
@@ -9245,11 +9285,17 @@ async function exportPPTX(opts = {}){
     const pt = px => Math.max(8, Math.round(px * 0.62));   // slide px → PPT points
 
     if (s.type === 'title'){
-      T((deck.date || 'Lecture').toUpperCase(), { x: I(96), y: I(212), w: I(1000), h: I(36), fontSize: 12 * TS, charSpacing: 4, color: C(pal.accent2), align: boxAlign('kicker') });
-      rule(96, 268, 64);
-      T(s.headline || deck.title, { x: I(96), y: I(292), w: I(1010), h: I(s.callout ? 96 : 210), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || deck.title, 1000, 74, 44) * TS), bold: true, align: boxAlign('headline'), ...colorOpts(boxObj('headline')) });
-      if (s.callout) T(s.callout, { x: I(96), y: I(392), w: I(1010), h: I(60), fontFace: SERIF, fontSize: pt(32 * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
-      if (deck.presenter) T(deck.presenter, { x: I(96), y: I(516), w: I(900), h: I(40), fontSize: 16 * TS, color: dark ? '9FB2C4' : '5B6B7C', align: boxAlign('presenter') });
+      const G = titleGeom(s), up = G.up;
+      T((deck.date || 'Lecture').toUpperCase(), { x: I(96), y: I(212 - up), w: I(1000), h: I(36), fontSize: 12 * TS, charSpacing: 4, color: C(pal.accent2), align: boxAlign('kicker') });
+      rule(96, 268 - up, 64);
+      T(s.headline || deck.title, { x: I(96), y: I(292 - up), w: I(1010), h: I(s.callout ? 96 : 210), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || deck.title, 1000, 74, 44) * TS), bold: true, align: boxAlign('headline'), ...colorOpts(boxObj('headline')) });
+      if (s.callout) T(s.callout, { x: I(96), y: I(392 - up), w: I(1010), h: I(60), fontFace: SERIF, fontSize: pt(32 * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
+      if (G.outs.length){
+        sl.addText([{ text: 'COURSE OUTCOMES', options: { fontSize: 9, bold: true, charSpacing: 3, color: C(dark ? pal.accent2 : pal.accentInk), breakLine: true } },
+          ...G.outs.map((o, k) => ({ text: mathToPlainText(o), options: { fontSize: pt(G.fs), color: ink, breakLine: k < G.outs.length - 1 } }))],
+          { x: I(96), y: I(G.outY), w: I(1010), h: I(24 + G.outs.length * G.lh), fontFace: SANS, valign: 'top', lineSpacingMultiple: 1.1, margin: 0 });
+      }
+      if (deck.presenter) T(deck.presenter, { x: I(96), y: I(G.outs.length ? G.presY + 10 : 516), w: I(900), h: I(40), fontSize: 16 * TS, color: dark ? '9FB2C4' : '5B6B7C', align: boxAlign('presenter') });
     }
     else if (s.type === 'roadmap'){
       T(s.headline || 'Roadmap', { x: I(96), y: I(60), w: I(1000), h: I(70), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || 'Roadmap', 1000, 46, 30)), bold: true });
@@ -10962,6 +11008,7 @@ ${recipe.trim()}
 - Number the slides 1, 2, 3 ... with no gaps, each starting on its own line as "N. TYPE: <type>". Field lines below it are indented by three spaces.
 - Field names are written exactly: TYPE, HEADLINE, LAYOUT, POINTS, CALLOUT, FIGURE, NOTES, ROOTS, SAY (and DRAW in fill-in lectures), each followed by a colon. One of each per slide at most.
 - Each point is its own line starting with "- ". Don't number points (except the objectives, which start "#1.", "#2." inside the "- " line).
+- On the title slide, POINTS lists the syllabus course outcomes this lecture serves, one per line, written as "Outcome 1: <short wording>" (about 10 words at most, no blanks). LectureFlow shows them as a small "Course outcomes" list under the subtitle. Leave POINTS off the title slide if I haven't given you the course outcomes.
 - Point length: on content slides keep each point to 8 words or fewer. A longer point is cut on the slide (at its first comma, or after 8 words), and anything after a colon or semicolon moves to the speaker notes. Use that on purpose on comparison and table slides: "Peregrine: dives on birds in open air" shows "Peregrine" as the heading with the rest as detail. Objectives, quiz questions and wrap-up points are shown whole: one line each, about 15 words at most.
 - Scene and profile points use " | " with a space on both sides: "- Osprey | osprey (Pandion haliaetus) carrying a fish".
 - CALLOUT is one line. HEADLINE is one line.
