@@ -1543,6 +1543,7 @@ function parseOutline(text){
       if (mode !== 'points' || isNext){
         const rest = (m[2] || '').trim();
         startSlide('');
+        s.srcNum = n;
         if (rest && !handleField(rest)) s.headline = rest;
         continue;
       }
@@ -3843,6 +3844,8 @@ function mkBox(slide, key, def, content, css, opts){
   const node = el('div', 'lf-box', `position:absolute;left:${x}px;top:${y}px;width:${w}px;`
     + (fs != null ? `font-size:${fs}px;` : '') + `z-index:${def.z || 5};` + (css || '')
     + (o.align ? `text-align:${o.align};` : '')
+    + (o.weight ? `font-weight:${o.weight};` : '')
+    + (o.italic ? 'font-style:italic;' : '')
     + (o.color ? `color:${o.color};` : '')
     + (o.bg ? `background-color:${o.bg};padding:6px 10px;border-radius:8px;` : ''));
   node.dataset.box = key;
@@ -4075,7 +4078,8 @@ function renderContent(root, slide, deck, pal, dark, opts){
   }
 
   // accent rule + headline
-  root.appendChild(el('div', '', `position:absolute;left:${L.headline.x}px;top:${L.headline.y - 14}px;
+  const hbx = { ...L.headline, ...((slide.boxes && slide.boxes.headline) || {}) };
+  root.appendChild(el('div', '', `position:absolute;left:${hbx.x}px;top:${Math.max(6, hbx.y - 14)}px;
     width:54px;height:5px;border-radius:3px;background:${pal.accent};z-index:5;`));
   appendBox(root, withSerif(mkBox(slide, 'headline', { ...L.headline, z: 5 },
     slide.headline || 'Slide headline', 'font-weight:650;line-height:1.14;', opts)));
@@ -4245,6 +4249,8 @@ function renderAnnBox(root, slide, a, i, def, opts, showDetail = true, cardNum =
   }
   const node = el('div', cls, `left:${x}px;top:${y}px;${widthStyle}font-size:${fs}px;`
     + ((a.align || def.align) ? `text-align:${a.align || def.align};` : '')
+    + (a.weight ? `font-weight:${a.weight};` : '')
+    + (a.italic ? 'font-style:italic;' : '')
     + (a.color ? `color:${a.color};` : '')
     + (a.bg ? `background-color:${a.bg};` + (cardNum ? '' : 'padding:10px 14px;border-radius:10px;') : ''));
   node.dataset.id = a.id;
@@ -9679,15 +9685,21 @@ async function exportPPTX(opts = {}){
           fontFace: SERIF, fontSize: 26 * TS, italic: true, bold: true, ...colorOpts(boxObj('callout')) });
         T(s.headline || '', { x: I(150), y: I(470), w: I(980), h: I(40), align: boxAlign('headline') || 'center', fontSize: 13 * TS, color: dark ? '9FB2C4' : '5B6B7C', ...colorOpts(boxObj('headline')) });
       } else {
-        rule(L.headline.x, L.headline.y - 14, 54);
-        T(s.headline || '', { x: I(L.headline.x), y: I(L.headline.y), w: I(L.headline.w), h: I(110),
-          fontFace: SERIF, fontSize: pt(L.headline.fs * TS), bold: true, valign: 'top', align: boxAlign('headline'), ...colorOpts(boxObj('headline')) });
+        // a moved or resized headline (from the editor or a lecture bundle) keeps its place here too
+        const hbo = boxObj('headline');
+        const HB = { x: hbo.x != null ? hbo.x : L.headline.x, y: hbo.y != null ? hbo.y : L.headline.y,
+          w: hbo.w || L.headline.w, fs: hbo.fs ? hbo.fs / TS : L.headline.fs };
+        rule(HB.x, Math.max(6, HB.y - 14), 54);
+        T(s.headline || '', { x: I(HB.x), y: I(HB.y), w: I(HB.w), h: I(110),
+          fontFace: SERIF, fontSize: pt(HB.fs * TS), bold: true, valign: 'top', align: boxAlign('headline'), ...colorOpts(hbo) });
         // roots (small, left) and pronunciation (centred) under the headline
-        const below = L.headline.y + L.headline.fs * TS * 1.22 + 2;
+        const below = HB.y + HB.fs * TS * 1.22 + 2;
         const rootsTxt = effRoots(s, deck);
         if (rootsTxt){
-          const lines = rootsTxt.split(/\s*[;\n]\s*/).filter(Boolean);
           const rb = boxObj('roots');
+          // a placed roots line (bundle ETYM band) stays on one line, as on screen
+          const lines = rb.y != null && s.bundle ? [rootsTxt.split(/\s*[;\n]\s*/).filter(Boolean).join('  ·  ')]
+            : rootsTxt.split(/\s*[;\n]\s*/).filter(Boolean);
           T(lines.join('\n'), { x: I(rb.x != null ? rb.x : L.headline.x + 2), y: I(rb.y != null ? rb.y : below), w: I(rb.w || 560),
             h: I(lines.length * 23 + 8), fontFace: SERIF, fontSize: pt(rb.fs || 17), valign: 'top', ...textColor(rb) });
         }
@@ -11553,6 +11565,354 @@ async function buildPastedLecture(text, { courseLink = null, fill = false } = {}
   return deck;
 }
 
+/* ================= Lecture Bundle (.html) import =================
+   One self-contained .html file carries the whole lecture:
+     <script type="text/plain" id="lecture-outline">  the LectureFlow outline, plus
+        per-slide ZONES, TEXT_SCALE, POINT_PLACEMENT, VISUAL_N and LABEL_N lines
+     <script type="application/json" id="slide-assets-manifest">  the pictures,
+        each { slide, slot, src, remove_bg, is_transparent, cite }
+   The deck keeps LectureFlow's own theme; the bundle only decides where things go,
+   how big the text is, and which pictures fill which slot. */
+const BUNDLE_W = 1280, BUNDLE_H = 720, PT_PX = 96 / 72;
+const WEIGHTS = { thin: 200, light: 300, regular: 400, normal: 400, book: 400, medium: 500,
+  semibold: 600, demibold: 600, bold: 700, extrabold: 800, heavy: 800, black: 900 };
+
+function parseBundleHtml(html){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const o = doc.querySelector('script#lecture-outline');
+  const m = doc.querySelector('script#slide-assets-manifest');
+  if (!o) throw new Error('No <script id="lecture-outline"> block in this file.');
+  let manifest = [];
+  if (m && m.textContent.trim()){
+    try { manifest = JSON.parse(m.textContent); }
+    catch (e){ throw new Error('The slide-assets-manifest block is not valid JSON: ' + e.message); }
+  }
+  return { outline: o.textContent.replace(/^\s*\n/, ''), assets: normBundleAssets(manifest) };
+}
+/* the manifest as a flat list, whatever its shape (a list, {assets: [...]},
+   {slides: [{slide, assets|visuals}]} or {"4": [...]}) */
+function normBundleAssets(m){
+  let list = [];
+  if (Array.isArray(m)) list = m;
+  else if (m && Array.isArray(m.assets)) list = m.assets;
+  else if (m && Array.isArray(m.slides))
+    list = m.slides.flatMap(sl => (sl.assets || sl.visuals || []).map(a => ({ slide: sl.slide, ...a })));
+  else if (m && typeof m === 'object')
+    list = Object.entries(m).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map(a => ({ slide: k, ...a })));
+  return list.filter(a => a && a.src).map(a => ({
+    slide: parseInt(a.slide, 10),
+    slot: bundleSlotNum(a.slot != null ? a.slot : 1),
+    src: String(a.src),
+    removeBg: a.remove_bg === true || a.remove_bg === 'true',
+    transparent: a.is_transparent === true || a.is_transparent === 'true',
+    cite: a.cite ? String(a.cite) : '',
+    alt: String(a.alt || a.label || a.caption || ''),
+    url: a.source_url ? String(a.source_url) : '',
+  }));
+}
+function bundleSlotNum(slot){
+  const m = String(slot).match(/(\d+)/);
+  return m ? parseInt(m[1], 10) : 1;
+}
+/* pull the bundle's layout lines out of the outline (LectureFlow's own parser reads
+   the rest): returns the cleaned outline and, per outline slide number, its
+   zones (in px), text scale, point placement, visual descriptions and labels */
+const BUNDLE_FIELD = /^\s*(ZONES|TEXT_SCALE|POINT_PLACEMENT|STYLE_REF|ASSETS|VISUAL_(\d+)|LABEL_(\d+))\s*:\s*(.*)$/i;
+const OUTLINE_FIELD = /^\s*(TYPE|HEADLINE|HEADING|TITLE|LAYOUT|FORMAT|POINTS|BULLETS|CONTENT|CALLOUT|HIGHLIGHT|QUOTE|STAT|FIGURE|IMAGE|VISUAL|IMG|PHOTO|NOTES?|SPEAKER\s*NOTES?|ROOTS?|ETYMOLOGY|SAY|PRONUNCIATION|DRAW(?:ING)?)\s*[:\-]/i;
+function splitBundleOutline(text){
+  const meta = {};
+  const out = [];
+  let num = null, block = null;
+  let lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  // a "Title:" header line names the lecture (the "# …" line may just say what format this is)
+  const tl = lines.findIndex(l => /^\s*title\s*:/i.test(l));
+  const firstSlide = lines.findIndex(l => /^\s*(?:slide\s*)?\d+\s*[.):]\s*\S/i.test(l));
+  if (tl >= 0 && (firstSlide < 0 || tl < firstSlide)){
+    const title = lines[tl].replace(/^\s*title\s*:\s*/i, '').trim();
+    lines = lines.filter((l, i) => i !== tl && !(i < tl && /^\s*#\s/.test(l)));
+    lines.unshift('# ' + title);
+  }
+  for (const line of lines){
+    const sm = line.match(/^\s*(?:slide\s*)?(\d+)\s*[.):]\s*\S/i);
+    if (sm && !/^\s{4,}/.test(line)){ num = parseInt(sm[1], 10); block = null; }
+    const f = line.match(BUNDLE_FIELD);
+    const zoneLine = /^\s*[A-Za-z][\w-]*\s*:\s*\(?\s*(?:x\s*=\s*)?-?[\d.]+\s*%?\s*,\s*(?:y\s*=\s*)?-?[\d.]+\s*%?\s*,/i.test(line);
+    if (zoneLine && num != null && block === 'zones'){ readZones(line, meta[num].zones); continue; }
+    if (f && num != null){
+      const m = meta[num] || (meta[num] = { zones: {}, scale: {}, visuals: {}, labels: {}, placement: '' });
+      const key = f[1].toUpperCase(), rest = f[4].trim();
+      if (key === 'ZONES'){ block = 'zones'; readZones(rest, m.zones); }
+      else if (key === 'TEXT_SCALE'){ block = 'scale'; readScale(rest, m.scale); }
+      else if (key === 'POINT_PLACEMENT'){ block = null; m.placement = rest.toLowerCase().split(/[\s(]/)[0].replace(/_+/g, '-'); }
+      else if (key === 'STYLE_REF' || key === 'ASSETS'){ block = null; }
+      else if (f[2]){ block = null; m.visuals[+f[2]] = rest; }
+      else if (f[3]){ block = null; m.labels[+f[3]] = rest; }
+      continue;                       // keep these lines out of the outline itself
+    }
+    // indented continuation lines of a ZONES / TEXT_SCALE block
+    const looksZone = /-?[\d.]+\s*%?\s*,\s*(?:y\s*=\s*)?-?[\d.]+\s*%?\s*,\s*(?:w\s*=\s*)?[\d.]+\s*%?\s*,\s*(?:h\s*=\s*)?[\d.]+/i.test(line);
+    const looksScale = /^\s*[-*•]?\s*[A-Za-z][\w-]*\s*[:=]?\s*[\d.]+\s*(pt|px)\b/i.test(line);
+    if (block && num != null && line.trim() && ((block === 'zones' && looksZone) || (block === 'scale' && looksScale)
+        || (!OUTLINE_FIELD.test(line) && !/^\s*(?:slide\s*)?\d+\s*[.):]/i.test(line)))){
+      if (block === 'zones') readZones(line, meta[num].zones);
+      else readScale(line, meta[num].scale);
+      continue;
+    }
+    block = null;
+    out.push(line);
+  }
+  return { outline: out.join('\n'), meta };
+}
+function bundleKey(k){
+  k = String(k).toLowerCase().replace(/[\s-]+/g, '_');
+  let m;
+  if ((m = k.match(/^(?:visual|image|img|photo|figure)_?(\d+)$/))) return 'visual_' + m[1];
+  if ((m = k.match(/^label_?(\d+)$/))) return 'label_' + m[1];
+  if (/^(headline|heading|title)$/.test(k)) return 'headline';
+  if (/^(callout|bottom(_line)?|takeaway|subtitle|question)$/.test(k)) return 'callout';
+  if (/^(points?|bullets?|body|text|list)$/.test(k)) return 'points';
+  if (/^(labels?)$/.test(k)) return 'labels';
+  if (/^(say|pronunciation)$/.test(k)) return 'say';
+  if (/^(etym|etymology_line|word_roots)$/.test(k)) return 'etym';
+  if (/^(roots?|etymology)$/.test(k)) return 'roots';
+  return k;
+}
+function readZones(text, into){
+  const re = /([A-Za-z][\w-]*)\s*[:=]?\s*\(?\s*(?:x\s*=\s*)?(-?[\d.]+)\s*%?\s*,\s*(?:y\s*=\s*)?(-?[\d.]+)\s*%?\s*,\s*(?:w\s*=\s*)?([\d.]+)\s*%?\s*,\s*(?:h\s*=\s*)?([\d.]+)\s*%?\s*\)?/gi;
+  let m;
+  while ((m = re.exec(text))){
+    const [x, y, w, h] = [m[2], m[3], m[4], m[5]].map(Number);
+    into[bundleKey(m[1])] = { x: Math.round(x / 100 * BUNDLE_W), y: Math.round(y / 100 * BUNDLE_H),
+      w: Math.round(w / 100 * BUNDLE_W), h: Math.round(h / 100 * BUNDLE_H) };
+  }
+}
+function readScale(text, into){
+  for (const part of String(text).split(/\s*[|;]\s*|,\s*(?=[A-Za-z][\w-]*\s*[:=]?\s*[\d.]+\s*(?:pt|px))/)){
+    const m = part.match(/^\s*[-*•]?\s*([A-Za-z][\w-]*)\s*[:=]?\s*([\d.]+)\s*(pt|px)?\b(.*)$/i);
+    if (!m) continue;
+    const size = parseFloat(m[2]);
+    if (!size) continue;
+    const px = Math.round((m[3] || 'pt').toLowerCase() === 'px' ? size : size * PT_PX);
+    const words = m[4].toLowerCase();
+    let weight = null;
+    for (const [w, v] of Object.entries(WEIGHTS)) if (new RegExp('\\b' + w + '\\b').test(words)) weight = Math.max(weight || 0, v);
+    const num = words.match(/\b([1-9]00)\b/);
+    if (num) weight = +num[1];
+    into[bundleKey(m[1])] = { fs: px, weight, italic: /\bitalic\b/.test(words) };
+  }
+}
+
+/* zones, text sizes and point placement onto one slide. The theme (colours, fonts,
+   backgrounds) stays LectureFlow's own; the bundle sets position, size and weight. */
+const NUMBERED_PLACEMENTS = ['open-numbered-statement', 'clean-numbered-list', 'numbered-list', 'numbered-statement'];
+function applyBundleSlide(s, m){
+  const z = m.zones, sc = m.scale, place = m.placement;
+  s.bundle = { zones: z, placement: place, visuals: m.visuals };
+  s.boxes = s.boxes || {};
+  const box = (key, r, t) => {
+    if (!r && !t) return;
+    // keep text clear of the slide number in the corner
+    if (r && r.x < 60) r = { ...r, w: r.w - (60 - r.x), x: 60 };
+    s.boxes[key] = { ...(s.boxes[key] || {}), ...(r ? { x: r.x, y: r.y, w: r.w } : {}),
+      ...(t ? { fs: t.fs } : {}), ...(t && t.weight ? { weight: t.weight } : {}), ...(t && t.italic ? { italic: true } : {}) };
+  };
+  const visualOnly = place === 'visual-only' || place === 'integrated-in-diagram';
+  const numbered = s.type === 'takeaway' || NUMBERED_PLACEMENTS.includes(place) || (s.type === 'content' && s.layout === 'statement');
+  if (s.type === 'roadmap' && visualOnly){
+    // the bundle's own roadmap picture replaces LectureFlow's drawn one
+    s.type = 'content';
+    s.bundleRoadmap = true;
+  }
+  if (s.type === 'content'){
+    if (place === 'centered-hero-question' || s.layout === 'quote') s.layout = 'quote';
+    else if (!numbered && Object.keys(z).length) s.layout = 'notes';   // the bundle places everything itself
+    if (!s.figure && m.visuals[1]) s.figure = m.visuals[1];
+  }
+  // title and takeaway slides keep LectureFlow's own arrangement (their decorations are placed
+  // around it); the bundle's text sizes still apply
+  const fixedLayout = s.type === 'title' || s.type === 'takeaway' || s.type === 'section';
+  box('headline', fixedLayout ? null : z.headline, sc.headline);
+  box('callout', fixedLayout ? null : z.callout, sc.callout);
+  // ETYM is one band for the pronunciation and the word roots: SAY on top, ROOTS under it
+  if (z.etym){
+    const sayFs = (sc.say && sc.say.fs) || 21;
+    if (s.say){ box('say', z.etym, sc.say); s.boxes.say.align = 'left'; }
+    if (s.roots) box('roots', { x: z.etym.x, y: z.etym.y + (s.say ? Math.round(sayFs * 1.35) : 0), w: z.etym.w }, sc.roots);
+  } else { box('say', z.say, sc.say); box('roots', z.roots, sc.roots); }
+
+  const anns = s.annotations || [];
+  if (visualOnly){
+    // the points are drawn into the visual: no separate boxes, keep them for the speaker
+    if (anns.length){
+      const pts = anns.map(a => stripFill((a.full && a.full.trim()) || a.text)).join('; ');
+      s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n' : '') + (place === 'visual-only' ? 'Shown in the visual: ' : 'Labelled in the diagram: ') + pts;
+    }
+    s.annotations = [];
+    return;
+  }
+  if (numbered || s.type === 'title') return;     // LectureFlow's numbered rows / title layout handle these
+  if (place === 'label-under-each-slot'){
+    // POINT N ("Label | what it shows") is the label under VISUAL_N; LABEL_N wins if given
+    const t = sc.labels || sc.label_1 || sc.points || { fs: 25, weight: 700 };
+    anns.forEach((a, i) => {
+      const n = i + 1, vz = z['visual_' + n], lz = z['label_' + n];
+      if (m.labels[n]) a.text = a.full = m.labels[n];
+      else if (a.full && a.full.includes('|')) a.text = a.full = a.full.split('|')[0].trim();
+      else if (a.text && a.text.includes('|')) a.text = a.text.split('|')[0].trim();
+      if (m.visuals[n] && !a.subject) a.subject = m.visuals[n];
+      const r = lz || (vz ? { x: vz.x, y: vz.y + vz.h + 8, w: vz.w } : null);
+      if (r) Object.assign(a, { x: r.x, y: r.y, w: r.w, align: 'center' });
+      a.fs = t.fs; if (t.weight) a.weight = t.weight;
+    });
+    return;
+  }
+  // points inside their zone, at the listed size; wide-spaced-left keeps the right side open
+  let pz = z.points;
+  if (!pz && (place === 'wide-spaced-left' || place === 'board-notes')) pz = { x: 80, y: 176, w: 620, h: 400 };
+  if (pz && anns.length){
+    const t = sc.points;
+    let fs = t ? t.fs : 28;
+    const lineH = a => Math.max(1, Math.ceil(fillLen(annDisplayText(a)) / Math.max(8, Math.floor((pz.w - 10) / (fs * 0.55))))) * fs * 1.35;
+    // spread the points down the zone (more air on wide-spaced slides), shrinking only if they can't fit
+    let total = anns.reduce((n, a) => n + lineH(a), 0);
+    while (fs > 16 && pz.h && total > pz.h * 0.92){ fs -= 1; total = anns.reduce((n, a) => n + lineH(a), 0); }
+    const free = pz.h ? Math.max(0, pz.h - total) : fs * anns.length;
+    const gap = Math.min(fs * (place === 'wide-spaced-left' ? 1.6 : 1.1), anns.length > 1 ? free / (anns.length - 1) : 0);
+    let y = pz.y;
+    anns.forEach(a => {
+      Object.assign(a, { x: pz.x, y: Math.round(y), w: pz.w, fs });
+      if (t && t.weight) a.weight = t.weight;
+      if (t && t.italic) a.italic = true;
+      y += lineH(a) + gap;
+    });
+  } else if (sc.points){
+    anns.forEach(a => { a.fs = sc.points.fs; if (sc.points.weight) a.weight = sc.points.weight; });
+  }
+}
+
+/* a solid background flood-filled away from the four corners (the fallback when
+   the regular cut-out tools can't help) */
+function cornerFloodCutout(src, tol = 38){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
+        const id = ctx.getImageData(0, 0, w, h), d = id.data;
+        const seen = new Uint8Array(w * h), stack = [];
+        const near = (i, r, g, b) => Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) <= tol * 3;
+        for (const [cx, cy] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]]){
+          const i0 = (cy * w + cx) * 4, r = d[i0], g = d[i0 + 1], b = d[i0 + 2];
+          stack.push(cy * w + cx);
+          while (stack.length){
+            const p = stack.pop();
+            if (seen[p]) continue;
+            const i = p * 4;
+            if (!near(i, r, g, b)) continue;
+            seen[p] = 1; d[i + 3] = 0;
+            const x = p % w, y = (p - x) / w;
+            if (x > 0) stack.push(p - 1); if (x < w - 1) stack.push(p + 1);
+            if (y > 0) stack.push(p - w); if (y < h - 1) stack.push(p + w);
+          }
+        }
+        ctx.putImageData(id, 0, 0);
+        resolve(cv.toDataURL('image/png'));
+      } catch (e){ reject(e); }
+    };
+    img.onerror = () => reject(new Error('image failed to load'));
+    img.src = src;
+  });
+}
+
+/* one manifest picture into its slide's VISUAL_N zone, whole (contain, never cropped) */
+async function placeBundleAsset(s, a){
+  const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + a.slot];
+  const im = { id: uid(), src: a.src, cutout: false, cutSrc: null,
+    attr: a.cite ? { title: a.cite, sourceName: a.cite, ...(a.url ? { pageUrl: a.url } : {}) } : {} };
+  if (a.alt || (s.bundle && s.bundle.visuals && s.bundle.visuals[a.slot])) im.desc = a.alt || s.bundle.visuals[a.slot];
+  // http(s): fetched and embedded in the deck (the browser sends its own user agent;
+  // a site that blocks cross-origin requests keeps its link and is retried on export)
+  await embedImage(im);
+  if (/^https?:/i.test(im.src)){
+    const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(im.src.replace(/^https?:\/\//i, '')) + '&output=' + (a.removeBg ? 'png' : 'jpg') };
+    await embedImage(viaProxy);
+    if (viaProxy.src.startsWith('data:')) im.src = viaProxy.src;
+  }
+  let dim;
+  try { dim = await loadImageDim(im.src); } catch (e){ return null; }
+  const isPngData = /^data:image\/png;base64,/i.test(a.src);
+  if (a.transparent || (isPngData && !a.removeBg && a.transparent !== false && await hasTransparency(im.src))){
+    im.cutout = true; im.cutSrc = im.src;
+  } else if (a.removeBg){
+    let cut = null;
+    try { cut = await cutoutBestAvailable(im, {}); } catch (e){}
+    if (!cut) try { cut = await cornerFloodCutout(im.src); } catch (e){}
+    if (cut){ im.cutout = true; im.cutSrc = cut; }
+  }
+  Object.assign(im, z ? fitRect(dim.w, dim.h, z) : defaultImagePlacement(s, dim.w, dim.h));
+  im.altFor = imgFingerprint(im);
+  im.bundleSlot = a.slot;
+  // keep the label paired with its picture
+  const ann = s.annotations[a.slot - 1];
+  if (ann && s.bundle && s.bundle.placement === 'label-under-each-slot') ann.img = im.id;
+  s.images.push(im);
+  return im;
+}
+function hasTransparency(src){
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = Math.min(img.naturalWidth, 200), h = Math.max(1, Math.round(img.naturalHeight * w / img.naturalWidth));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return resolve(true);
+        resolve(false);
+      } catch (e){ resolve(false); }
+    };
+    img.onerror = () => resolve(false);
+    img.src = src;
+  });
+}
+
+async function importLectureBundle(file){
+  let parsed;
+  try { parsed = parseBundleHtml(await file.text()); }
+  catch (e){ toast('Could not read the bundle: ' + e.message, 9000); return null; }
+  const { outline, meta } = splitBundleOutline(parsed.outline);
+  toast('Building the lecture from the bundle…', 4000);
+  const deck = await buildPastedLecture(outline, { fill: false });
+  if (!deck) { toast('The bundle\'s outline had no slides.', 8000); return null; }
+  const d = state.deck;
+  const bySrc = n => d.slides.find(x => x.srcNum === n && !x.recap);
+  checkpoint();
+  for (const [n, m] of Object.entries(meta)){
+    const s = bySrc(+n);
+    if (s) applyBundleSlide(s, m);
+  }
+  if (d.slides.some(x => x.bundleRoadmap)) d.slides = d.slides.filter(x => !x.recap);
+  let placed = 0, failed = 0;
+  const credits = {};
+  for (const a of parsed.assets){
+    const s = bySrc(a.slide);
+    if (!s){ failed++; continue; }
+    if (!s.bundle) s.bundle = { zones: {}, placement: '', visuals: {} };
+    try { (await placeBundleAsset(s, a)) ? placed++ : failed++; } catch (e){ failed++; }
+    if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
+  }
+  // picture credits go into the speaker notes
+  for (const s of d.slides) if (credits[s.id])
+    s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');
+  refreshAll();
+  await saveDeckNow();
+  toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
+    + (failed ? `, ${failed} could not be placed` : '') + (d.fillIn ? ' (fill-in mode)' : ''), 9000);
+  return d;
+}
+
 /* ---- course plan pasted from Claude.ai ---- */
 function parseCoursePlanText(text){
   let t = String(text || '').replace(/\r\n?/g, '\n');
@@ -12287,6 +12647,12 @@ function wireUI(){
   // home screen
   $('#btn-new-deck').addEventListener('click', () => showScreen('outline'));
   $('#btn-home-pptx').addEventListener('click', () => $('#file-outline-pptx').click());
+  $('#btn-home-bundle').addEventListener('click', () => $('#file-bundle').click());
+  $('#file-bundle').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) await importLectureBundle(f);
+  });
   const sortSel = $('#home-sort');
   if (sortSel){
     sortSel.value = homeSort;

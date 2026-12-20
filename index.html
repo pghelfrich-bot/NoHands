@@ -177,6 +177,7 @@ Design: free-text notes
       <button id="btn-home-course" class="btn ghost" title="Plan a whole semester with Claude from your textbook, then build each lecture with one click">🗓 Plan a course</button>
       <button id="btn-home-plan" class="btn ghost" title="Plan a whole lecture from a topic and your objectives">🧭 Plan a lecture</button>
       <button id="btn-figlib" class="btn ghost" title="Add your course textbook (PDF) once — its figures and captions are saved so Auto-fill checks the textbook before the web">📚 Textbook figures</button>
+      <button id="btn-home-bundle" class="btn primary" title="Open a Lecture Bundle (.html) from your planner chat: the outline, slide arrangement, text sizes and pictures in one file">📦 Open lecture bundle</button>
       <button id="btn-home-pptx" class="btn ghost" title="Import a PowerPoint (.pptx) directly into a built deck — keeps every image, moves the full text into speaker notes, adds a takeaway to each slide, then pick a theme to restyle (takeaways use your Anthropic API key)">📥 Import PowerPoint</button>
       <button id="btn-new-deck" class="btn primary">＋ New deck</button>
     </div>
@@ -840,6 +841,7 @@ Design: free-text notes
 <input type="file" id="file-figlib" accept=".pdf,application/pdf" hidden>
 <input type="file" id="file-plan-pdf" accept=".pdf,application/pdf" hidden>
 <input type="file" id="file-restore" accept=".zip,.json,application/zip,application/json" multiple hidden>
+<input type="file" id="file-bundle" accept=".html,.htm,text/html" hidden>
 <input type="file" id="file-outline-pptx" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
 <input type="file" id="file-import" accept=".json,application/json" hidden>
 <input type="file" id="file-outline-batch" accept=".txt,.md,.markdown,.text,text/*" multiple hidden>
