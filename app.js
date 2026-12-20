@@ -176,6 +176,8 @@ const SLIDE_CSS = `
 .slide.cine .lf-ann{text-shadow:0 1px 10px rgba(0,0,0,.7)}
 .slide .lf-conn{position:absolute;inset:0;width:100%;height:100%;z-index:20;pointer-events:none}
 .slide .lf-arrows{position:absolute;inset:0;width:100%;height:100%;z-index:45;pointer-events:none}
+.slide .lf-mark{position:absolute;inset:0;width:100%;height:100%;z-index:46;pointer-events:none;overflow:visible}
+.slide .lf-arrow-g,.slide .lf-mark{transition:opacity .35s ease}
 .slide .lf-arrow-hit{stroke:transparent;stroke-width:18;pointer-events:stroke;cursor:grab}
 .slide .lf-arrow-end{fill:#38bdf8;stroke:#fff;stroke-width:1.5;pointer-events:auto;cursor:pointer}
 .slide .lf-arrow-line.selected{filter:drop-shadow(0 0 3px #38bdf8)}
@@ -784,6 +786,8 @@ function blobToDataURL(blob){
    cutout alpha); otherwise the output is JPEG at the given quality.
    Both significantly reduce storage size vs. the raw blob or canvas export. */
 function shrinkImage(src, maxSide = 1200, quality = 0.84){
+  // an animated GIF keeps every frame: redrawing it on a canvas would freeze it
+  if (/^data:image\/gif/i.test(src)) return Promise.resolve(src);
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -3818,6 +3822,12 @@ function renderSlide(slide, deck, opts = {}){
   }
   renderRings(root, slide, opts);
   renderArrows(root, slide, deck, opts);
+  renderMarks(root, slide);
+  renderAnchor(root, slide, deck, pal, dark);
+  if (slide.calloutClick){
+    const cb = root.querySelector('[data-box="callout"]');
+    if (cb) cb.dataset.click = slide.calloutClick;
+  }
   renderTexts(root, slide, opts);
   renderOverlays(root, slide, deck, opts);
   renderFooter(root, slide, deck, pal, dark, opts);
@@ -3958,7 +3968,7 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
     const st = g.stops[i];
     const r = g.horizontal ? 38 : 27;
     const here = hi != null && i === hi;
-    const fade = hi != null && !here ? 'opacity:.45;' : '';
+    const fade = hi != null && i < hi ? 'opacity:.4;' : '';
     const circStyle = here
       ? `background:${pal.accent};border:2.5px solid ${pal.accent};color:#0b1220;`
       : `border:2.5px solid ${pal.accent};color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:700;${fade}`;
@@ -4264,6 +4274,7 @@ function renderAnnBox(root, slide, a, i, def, opts, showDetail = true, cardNum =
     + (a.italic ? 'font-style:italic;' : '')
     + (a.color ? `color:${a.color};` : '')
     + (a.bg ? `background-color:${a.bg};` + (cardNum ? '' : 'padding:10px 14px;border-radius:10px;') : ''));
+  if (a.click) node.dataset.click = a.click;
   node.dataset.id = a.id;
   node.dataset.sel = 'ann:' + a.id;
   if (isAnnotationPoint(a)) node.classList.add('lf-annot');
@@ -4657,6 +4668,7 @@ function renderImages(root, slide, opts){
       `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px;z-index:${z};`);
     node.dataset.id = im.id;
     node.dataset.sel = 'img:' + im.id;
+    if (im.click) node.dataset.click = im.click;
     if (im.draw){
       // a board drawing: shown on the presenter/full versions, an empty frame on the projector
       node.classList.add('lf-draw');
@@ -4679,6 +4691,10 @@ function renderImages(root, slide, opts){
     img.src = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
     img.alt = imgAlt(slide, im);
     img.draggable = false;
+    // a set border (lecture bundles): crisp, its own width and colour
+    if (im.borderW != null && !im.cutout && !bleed)
+      img.style.cssText = im.borderW ? `border:${im.borderW}px solid ${im.borderColor || '#ffffff'};box-sizing:border-box;background:${im.borderColor || '#ffffff'}`
+        : 'border:none';
     node.appendChild(img);
     root.appendChild(node);
   });
@@ -4819,6 +4835,7 @@ function arrowsSVG(slide, opts){
   let defs = '', body = '', overlay = '';
   arrows.forEach((a, i) => {
     const d = arrowPathD(a);
+    body += `<g class="lf-arrow-g"${a.click ? ` data-click="${a.click}"` : ''}>`;
     if (a.style === 'story'){
       // the hand-drawn "story" arrow: thick white shaft, black outline, big head, soft shadow
       const col = a.color || '#ffffff', ol = '#111820';
@@ -4837,6 +4854,7 @@ function arrowsSVG(slide, opts){
       body += `<path class="lf-arrow-line" data-arid="${a.id}" d="${d}" fill="none" `
         + `stroke="${col}" stroke-width="${w}" stroke-linecap="round" marker-end="url(#${mk})"/>`;
     }
+    body += '</g>';
     if (opts.editor){
       const m = arrowMid(a);
       overlay += `<path class="lf-arrow-hit" data-sel="arrow:${a.id}" data-arid="${a.id}" d="${d}" fill="none"/>`
@@ -4873,14 +4891,78 @@ function renderRings(root, slide, opts){
   let hit = '';
   rings.forEach(r => {
     const node = el('div', 'lf-ring', `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;`
-      + `border:${r.width || 5}px solid ${r.color || '#ffffff'};`);
+      + `border:${r.width || 5}px ${r.dash ? 'dashed' : 'solid'} ${r.color || '#ffffff'};`);
     node.dataset.sel = 'ring:' + r.id;
+    if (r.click) node.dataset.click = r.click;
     root.appendChild(node);
     hit += `<ellipse class="lf-ring-hit" data-ringid="${r.id}" cx="${r.x + r.w / 2}" cy="${r.y + r.h / 2}" rx="${r.w / 2}" ry="${r.h / 2}"/>`;
   });
   if (opts.editor) root.appendChild(svgEl(hit, 'lf-rings-hit'));
 }
 
+/* Lecture-bundle marks drawn over the slide: dashed or solid lines, brackets, and a
+   big X that crosses something out. Each is its own layer so it can appear on a click. */
+function renderMarks(root, slide){
+  for (const mk of slide.marks || []){
+    const col = mk.color || '#ffffff', w = mk.width || 3;
+    let body = '';
+    if (mk.kind === 'line'){
+      body = `<line x1="${mk.x1}" y1="${mk.y1}" x2="${mk.x2}" y2="${mk.y2}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"`
+        + (mk.dash ? ` stroke-dasharray="${w * 3.2} ${w * 2.6}"` : '') + '/>';
+    } else if (mk.kind === 'cross'){
+      const ix = mk.w * 0.1, iy = mk.h * 0.1;
+      const x1 = mk.x + ix, y1 = mk.y + iy, x2 = mk.x + mk.w - ix, y2 = mk.y + mk.h - iy;
+      const seg = (c, sw) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${sw}" stroke-linecap="round"/>`
+        + `<line x1="${x2}" y1="${y1}" x2="${x1}" y2="${y2}" stroke="${c}" stroke-width="${sw}" stroke-linecap="round"/>`;
+      body = seg('#ffffff', w + 5) + seg(col, w);
+    } else if (mk.kind === 'bracket'){
+      const t = Math.max(10, Math.min(22, (mk.side === 'left' || mk.side === 'right' ? mk.w : mk.h) || 14));
+      let d;
+      if (mk.side === 'right') d = `M${mk.x} ${mk.y} L${mk.x + t} ${mk.y} L${mk.x + t} ${mk.y + mk.h} L${mk.x} ${mk.y + mk.h}`;
+      else if (mk.side === 'top') d = `M${mk.x} ${mk.y + t} L${mk.x} ${mk.y} L${mk.x + mk.w} ${mk.y} L${mk.x + mk.w} ${mk.y + t}`;
+      else if (mk.side === 'bottom') d = `M${mk.x} ${mk.y} L${mk.x} ${mk.y + t} L${mk.x + mk.w} ${mk.y + t} L${mk.x + mk.w} ${mk.y}`;
+      else d = `M${mk.x + t} ${mk.y} L${mk.x} ${mk.y} L${mk.x} ${mk.y + mk.h} L${mk.x + t} ${mk.y + mk.h}`;
+      body = `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (mk.label){
+        const lab = escHTML(mk.label);
+        const lp = bracketLabelPos(mk, t);
+        body += `<text x="${lp.x}" y="${lp.y}" fill="${col}" font-size="17" font-weight="600" font-style="italic" text-anchor="${lp.anchor}"`
+          + (lp.rotate ? ` transform="rotate(-90 ${lp.x} ${lp.y})"` : '') + ` font-family="Georgia, serif">${lab}</text>`;
+      }
+    }
+    if (!body) continue;
+    const svg = svgEl(body, 'lf-mark');
+    svg.style.zIndex = 46;
+    svg.style.pointerEvents = 'none';
+    if (mk.click) svg.dataset.click = mk.click;
+    root.appendChild(svg);
+  }
+}
+function bracketLabelPos(mk, t){
+  if (mk.side === 'top') return { x: mk.x + mk.w / 2, y: mk.y - 10, anchor: 'middle' };
+  if (mk.side === 'bottom') return { x: mk.x + mk.w / 2, y: mk.y + t + 22, anchor: 'middle' };
+  if (mk.side === 'right') return { x: mk.x + t + 24, y: mk.y + mk.h / 2, anchor: 'middle', rotate: true };
+  return { x: mk.x - 12, y: mk.y + mk.h / 2, anchor: 'middle', rotate: true };
+}
+function deckFrameTop(){ return state.deck && state.deck.frame ? 22 : 10; }
+/* the running anchor: a small line beside the headline's accent rule, kept on every slide of its range */
+function anchorPos(slide){
+  const hb = (slide.boxes && slide.boxes.headline) || {};
+  const quoteLike = slide.type !== 'content' || effContentLayout(slide) === 'quote';
+  if (quoteLike) return { x: 80, y: 24 };
+  const L = contentLayout(slide);
+  const hx = hb.x != null ? hb.x : L.headline.x, hy = hb.y != null ? hb.y : L.headline.y;
+  return { x: hx + 68, y: Math.max(deckFrameTop(), hy - 22) };
+}
+function renderAnchor(root, slide, deck, pal, dark){
+  if (!slide.anchor) return;
+  const p = anchorPos(slide);
+  const node = el('div', 'lf-runanchor', `position:absolute;left:${p.x}px;top:${p.y}px;max-width:760px;z-index:7;`
+    + `font-size:15px;font-weight:600;letter-spacing:.4px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`
+    + `color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};opacity:.9;font-style:italic;`);
+  setMathContent(node, slide.anchor);
+  root.appendChild(node);
+}
 function renderFooter(root, slide, deck, pal, dark, opts){
   const i = opts.index ?? deck.slides.indexOf(slide);
   const n = opts.total ?? deck.slides.length;
@@ -9479,6 +9561,60 @@ function rasterizeToPng(src, w, h){
   });
 }
 
+/* does this slide set its own click order (lecture bundle click=N)? */
+function slideHasClicks(s){
+  return !!(s.calloutClick || (s.annotations || []).some(a => a.click) || (s.images || []).some(i => i.click)
+    || (s.rings || []).some(r => r.click) || (s.marks || []).some(m => m.click) || (s.arrows || []).some(a => a.click));
+}
+/* PowerPoint click animations: every shape named lfclick<N>n<k> appears ("Appear", no motion)
+   on click N; shapes sharing a number appear together. Written into each slide's <p:timing>. */
+async function addClickAnimations(buf){
+  const JSZip = await ensureJSZip();
+  const zip = await JSZip.loadAsync(buf);
+  const files = Object.keys(zip.files).filter(f => /^ppt\/slides\/slide\d+\.xml$/.test(f));
+  for (const f of files){
+    let xml = await zip.file(f).async('string');
+    if (!/name="lfclick\d+n\d+"/.test(xml) || /<p:timing>/.test(xml)) continue;
+    const groups = new Map();
+    const re = /<p:cNvPr\b[^>]*?\bid="(\d+)"[^>]*?\bname="lfclick(\d+)n\d+"|<p:cNvPr\b[^>]*?\bname="lfclick(\d+)n\d+"[^>]*?\bid="(\d+)"/g;
+    let m;
+    while ((m = re.exec(xml))){
+      const id = m[1] || m[4], k = +(m[2] || m[3]);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(id);
+    }
+    if (!groups.size) continue;
+    let ctn = 2;
+    const next = () => ++ctn;
+    let seq = '';
+    for (const k of [...groups.keys()].sort((a, b) => a - b)){
+      const outer = next(), inner = next();
+      let effects = '';
+      groups.get(k).forEach((spid, j) => {
+        const eff = next(), set = next();
+        effects += `<p:par><p:cTn id="${eff}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="${j ? 'withEffect' : 'clickEffect'}">`
+          + `<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr>`
+          + `<p:cTn id="${set}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>`
+          + `<p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>`
+          + `</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>`;
+      });
+      seq += `<p:par><p:cTn id="${outer}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>`
+        + `<p:par><p:cTn id="${inner}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>${effects}</p:childTnLst></p:cTn></p:par>`
+        + `</p:childTnLst></p:cTn></p:par>`;
+    }
+    // build list: shapes only (pictures take no entry, as PowerPoint itself writes it)
+    const picIds = new Set([...xml.matchAll(/<p:nvPicPr>\s*<p:cNvPr\b[^>]*?\bid="(\d+)"/g)].map(x => x[1]));
+    const bld = [...groups.values()].flat().filter(id => !picIds.has(id)).map(id => `<p:bldP spid="${id}" grpId="0" animBg="1"/>`).join('');
+    const timing = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>`
+      + `<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${seq}</p:childTnLst></p:cTn>`
+      + `<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>`
+      + `<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>`
+      + `</p:childTnLst></p:cTn></p:par></p:tnLst>${bld ? `<p:bldLst>${bld}</p:bldLst>` : ''}</p:timing>`;
+    xml = /<p:extLst>(?![\s\S]*<\/p:cSld>)/.test(xml) ? xml.replace(/<p:extLst>(?![\s\S]*<\/p:cSld>)/, timing + '<p:extLst>') : xml.replace('</p:sld>', timing + '</p:sld>');
+    zip.file(f, xml);
+  }
+  return await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+}
 async function exportPPTX(opts = {}){
   if (!guardDeck()) return;
   toast('Preparing PowerPoint…', 15000);
@@ -9539,6 +9675,7 @@ async function exportPPTX(opts = {}){
     });
   };
 
+  let clickSeq = 0, usedClicks = false;
   for (const [idx, s] of deck.slides.entries()) {
     const fth = fillThemeOf(deck, fv);
     const dark = fth ? fth.dark : isDark(s);
@@ -9546,11 +9683,23 @@ async function exportPPTX(opts = {}){
     // cinematic reveal: for content slides create one PPTX slide per reveal step
     // (not in fill-in decks: every version must keep the same slide numbers)
     const isContentBranch = s.type !== 'title' && s.type !== 'roadmap' && s.type !== 'section' && s.type !== 'takeaway';
-    const revealAnns = deck.motion && !deck.fillIn && isContentBranch && s.annotations && s.annotations.length > 0;
+    const ownClicks = slideHasClicks(s);
+    const revealAnns = deck.motion && !deck.fillIn && !ownClicks && isContentBranch && s.annotations && s.annotations.length > 0;
     const revSteps = revealAnns ? s.annotations.length + 1 : 1;
     for (let revStep = 0; revStep < revSteps; revStep++) {
     const maxAnns = revealAnns ? revStep : Infinity;
     const sl = p.addSlide();
+    // click order (click=1, 2, 3…): shapes drawn while curClick is set are named for the
+    // "Appear on click" animations added once the file is written
+    let curClick = null;
+    for (const m of ['addText', 'addShape', 'addImage']){
+      const orig = sl[m].bind(sl);
+      sl[m] = (...args) => {
+        const o = m === 'addImage' ? args[0] : args[1];
+        if (curClick && o && typeof o === 'object'){ o.objectName = `lfclick${curClick}n${++clickSeq}`; usedClicks = true; }
+        return orig(...args);
+      };
+    }
     sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : pal.lightSolid) };
     addBackground(sl, idx);
     let ink = dark ? 'EDF3F9' : '17252F';
@@ -9563,7 +9712,11 @@ async function exportPPTX(opts = {}){
     const T = (text, o) => {
       const t = mathToPlainText(text);
       const base = { fontFace: SANS, color: ink, shadow: txtShadow, ...o };
-      return sl.addText(hasFill(t) ? fillRuns(t, fv, dark) : t, base);
+      // the bottom line can carry its own click (CALLOUT … {click=N})
+      const prev = curClick;
+      if (s.calloutClick && text === s.callout) curClick = s.calloutClick;
+      try { return sl.addText(hasFill(t) ? fillRuns(t, fv, dark) : t, base); }
+      finally { curClick = prev; }
     };
     const boxAlign = key => (s.boxes && s.boxes[key] && s.boxes[key].align) || undefined;
     const boxObj = key => (s.boxes && s.boxes[key]) || {};
@@ -9591,7 +9744,7 @@ async function exportPPTX(opts = {}){
       T(s.headline || 'Roadmap', { x: I(96), y: I(60), w: I(1000), h: I(70), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || 'Roadmap', 1000, 46, 30)), bold: true });
       const g = roadmapGeom(s.annotations.length, true);
       const hi = s.recapHighlight;
-      s.annotations.forEach((a, i) => {
+      s.annotations.forEach((a, i) => { curClick = a.click || null;
         const st = g.stops[i], r = g.horizontal ? 38 : 27;
         const here = hi != null && i === hi;
         sl.addText(String(i + 1), { shape: 'ellipse', x: I(st.cx - r), y: I(st.cy - r), w: I(r * 2), h: I(r * 2),
@@ -9603,7 +9756,7 @@ async function exportPPTX(opts = {}){
           T('NOW', g.horizontal
             ? { x: I(st.cx - 100), y: I(st.cy - r - 30), w: I(200), h: I(22), align: 'center', fontSize: 9, bold: true, charSpacing: 3, color: C(pal.accent2) }
             : { x: I(st.cx + 56), y: I(st.cy - r - 24), w: I(300), h: I(22), fontSize: 9, bold: true, charSpacing: 3, color: C(pal.accent2) });
-        const lblOpts = (hi != null && !here) ? { transparency: 55 } : {};
+        const lblOpts = (hi != null && i < hi) ? { transparency: 55 } : {};
         if (g.horizontal)
           T(a.text, { x: I(st.cx - 100), y: I(st.cy + 56), w: I(200), h: I(110), align: 'center', fontSize: 12.5, bold: true, ...lblOpts });
         else
@@ -9613,7 +9766,7 @@ async function exportPPTX(opts = {}){
           if (g.horizontal) addLine(sl, st.cx + 50, st.cy, b.cx - 54, st.cy, { arrow: true, color: pal.accent });
           else addLine(sl, st.cx, st.cy + 34, st.cx, b.cy - 38, { arrow: true, color: pal.accent });
         }
-      });
+      }); curClick = null;
     }
     else if (s.type === 'section'){
       const partNo = deck.slides.filter(x => x.type === 'section').findIndex(x => x.id === s.id) + 1;
@@ -9632,14 +9785,14 @@ async function exportPPTX(opts = {}){
           fontSize: 10, charSpacing: 3, bold: true, color: '06222F' });
         const ht = s.headline || 'Key takeaways';
         T(ht, { x: I(150), y: I(96), w: I(980), h: I(70), align: 'center', fontFace: SERIF, fontSize: pt(fitHeadlineFS(ht, 980, 46, 30)), bold: true });
-        s.annotations.forEach((a, i) => {
+        s.annotations.forEach((a, i) => { curClick = a.click || null;
           const r = tRows[i]; if (!r) return;
           const d = Math.round(r.fs * 0.95);
           sl.addText(String(i + 1), { shape: 'ellipse', x: I(r.x), y: I(r.y + r.fs * 0.3), w: I(d), h: I(d), align: 'center', valign: 'middle',
             fontSize: Math.max(9, pt(r.fs * 0.5)), bold: true, color: 'FFFFFF', fill: { color: accBar }, line: { type: 'none' } });
           const t = stripLeadNum(annDisplayText(a));
           T(t, { x: I(r.x + 46), y: I(r.y), w: I(r.w - 46), h: I(chipBoxH(t, r.w - 46, r.fs, 6)), fontSize: pt(r.fs), bold: true, valign: 'top' });
-        });
+        }); curClick = null;
         if (s.callout) T(s.callout, { x: I(120), y: I(616), w: I(1040), h: I(50), fontSize: pt(24), italic: true, align: 'center', color: dark ? 'B9C8D6' : '5B6B7C' });
       }
       else if (s.layout === 'takeawayQuote'){
@@ -9658,7 +9811,7 @@ async function exportPPTX(opts = {}){
         if (s.annotations.length){
           const n = s.annotations.length, gap = 24, w = Math.min(320, (1120 - (n - 1) * gap) / n);
           const startX = (1280 - (n * w + (n - 1) * gap)) / 2;
-          s.annotations.forEach((a, i) => {
+          s.annotations.forEach((a, i) => { curClick = a.click || null;
             const x = a.x != null ? a.x : (startX + i * (w + gap)), y = a.y != null ? a.y : 552, aw = a.w != null ? a.w : w;
             const fs = a.fs != null ? a.fs : 16 * TS;
             const textH = estimateAnnH(a.text) * 0.75;
@@ -9671,7 +9824,7 @@ async function exportPPTX(opts = {}){
               align: 'center', valign: 'middle', fontFace: SERIF, fontSize: 11, bold: true, color: '06222F' });
             T(a.text, { x: I(x + 14 + badgeD + 8), y: I(y + 12), w: I(aw - 28 - badgeD), h: I(cardH - 20),
               fontSize: pt(fs), bold: true, valign: 'middle', align: a.align, ...textColor(a) });
-          });
+          }); curClick = null;
         }
       }
     }
@@ -9722,7 +9875,7 @@ async function exportPPTX(opts = {}){
 
         if (L.annStyle === 'step' && L.timelineGeom){
           const g = L.timelineGeom;
-          s.annotations.forEach((a, i) => {
+          s.annotations.forEach((a, i) => { curClick = a.click || null;
             if (i >= maxAnns) return;
             const st = g.stops[i]; if (!st) return;
             const r = g.horizontal ? 36 : 26;
@@ -9736,7 +9889,7 @@ async function exportPPTX(opts = {}){
               if (g.horizontal) addLine(sl, st.cx + 48, st.cy, b.cx - 52, st.cy, { arrow: true, color: pal.accent });
               else addLine(sl, st.cx, st.cy + 32, st.cx, b.cy - 36, { arrow: true, color: pal.accent });
             }
-          });
+          }); curClick = null;
         } else if (L.annStyle === 'table'){
           const grid = tableGrid(s).slice(0, maxAnns);
           const tblW = 1120, tblY = 166;
@@ -9758,7 +9911,7 @@ async function exportPPTX(opts = {}){
               colW: colW.map(w => I(w)), fontFace: SANS, fontSize: tfs, valign: 'middle',
               border: { type: 'solid', color: lineCol, pt: 0.5 }, margin: [3, 8, 3, 8], autoPage: false });
         } else {
-          s.annotations.forEach((a, i) => {
+          s.annotations.forEach((a, i) => { curClick = a.click || null;
             if (i >= maxAnns) return;
             const def = L.anns[i];
             if (L.annStyle === 'none' || L.annStyle === 'caption' || !def) return;
@@ -9843,7 +9996,7 @@ async function exportPPTX(opts = {}){
                 addLine(sl, A.x, A.y, Tg.x, Tg.y, { color: arrowC, width: 2, arrow: true });
               }
             }
-          });
+          }); curClick = null;
         }
         if (s.callout && L.callout){
           if (L.callout.banner && effBottomStyle(s, deck) === 'open'){
@@ -9866,8 +10019,13 @@ async function exportPPTX(opts = {}){
             T(s.callout, { x: I(L.callout.x + 14), y: I(L.callout.y), w: I(L.callout.w - 22), h: I(boxH), fontSize: pt(calloutFs), bold: true,
               valign: 'middle', align: boxAlign('callout'), color: cobj.color ? C(cobj.color) : ((isLight || projLight) ? '23303D' : 'FFFFFF') });
           } else {
-            sl.addShape('rect', { x: I(L.callout.x), y: I(L.callout.y), w: I(4), h: I(70), fill: { color: accBar } });
-            T(s.callout, { x: I(L.callout.x + 12), y: I(L.callout.y), w: I(L.callout.w - 16), h: I(70), italic: !L.callout.board, bold: !!L.callout.board, fontSize: pt((L.callout.fs || 18) * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
+            // a moved / resized bottom line (editor or lecture bundle) keeps its place
+            const cb = boxObj('callout');
+            const cx = cb.x != null ? cb.x : L.callout.x, cy = cb.y != null ? cb.y : L.callout.y, cw = cb.w != null ? cb.w : L.callout.w;
+            const cfs = cb.fs ? cb.fs : (L.callout.fs || 18) * TS;
+            sl.addShape('rect', { x: I(cx), y: I(cy), w: I(4), h: I(Math.max(40, cfs * 1.6)), fill: { color: accBar } });
+            T(s.callout, { x: I(cx + 12), y: I(cy), w: I(cw - 16), h: I(Math.max(40, cfs * 1.6)), valign: 'top', italic: cb.italic != null ? !!cb.italic : !L.callout.board,
+              bold: cb.weight ? cb.weight >= 600 : !!L.callout.board, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
           }
         }
       }
@@ -9899,30 +10057,14 @@ async function exportPPTX(opts = {}){
         fontSize: pt(fs), bold: true, italic: !!o.italic, valign: 'top', align: o.align, ...colorOpts(o) });
     });
 
-    // free arrows — curves are exported as short segments along the same curve;
-    // story arrows as a thick black line with a thinner white line over it
-    (s.arrows || []).forEach(a => {
-      const story = a.style === 'story';
-      const col = a.color || (story ? '#FFFFFF' : (dark ? '#E9F1F8' : '#1F2D3A'));
-      const w = story ? (a.width || 16) * 0.62 : (a.width || 3);
-      const steps = a.bend ? 12 : 1;
-      const pts = Array.from({ length: steps + 1 }, (_, k) => arrowAt(a, k / steps));
-      const passes = story ? [{ color: '#111820', width: w + 4 }, { color: col, width: w }] : [{ color: col, width: w }];
-      for (const ps of passes)
-        for (let k = 0; k < steps; k++)
-          addLine(sl, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y, { color: ps.color, width: ps.width, arrow: k === steps - 1 });
-    });
-    // highlight rings
-    (s.rings || []).forEach(r => {
-      sl.addShape('ellipse', { x: I(r.x), y: I(r.y), w: I(r.w), h: I(r.h), fill: { color: 'FFFFFF', transparency: 100 },
-        line: { color: C(r.color || '#ffffff'), width: Math.max(1, (r.width || 5) * 0.62) } });
-    });
-
     // images (only embeddable ones survive into PPTX)
     const cl = contentLayout(s);
     const cineFirst = (cl.fullBleed && s.images.length) ? s.images[0] : null;
-    for (const im of s.images){
+    // drawn in layer order (z_index), so an inset circle or cut-out can sit over a main picture's rim
+    const layered = s.images.map((im, k) => ({ im, z: im.z != null ? im.z : 10 + k })).sort((p1, p2) => p1.z - p2.z).map(o => o.im);
+    for (const im of layered){
       if (im === cineFirst) continue;   // already drawn full-bleed beneath the text
+      curClick = im.click || null;
       if (im.draw){
         // board drawing: a frame, with the drawing in it except on the projector
         sl.addShape('roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.06,
@@ -9940,16 +10082,16 @@ async function exportPPTX(opts = {}){
       const alt = imgAlt(s, im);
       if (im.oval && !im.cutout){
         // oval vignette: white ring behind, photo cropped to an ellipse inside it
-        const b = 5;
-        sl.addShape('ellipse', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), fill: { color: 'FFFFFF' }, line: { type: 'none' },
+        const b = im.borderW != null ? im.borderW : 5;
+        sl.addShape('ellipse', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' },
           shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } });
         sl.addImage({ data, altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b),
           rounding: true, sizing: { type: 'cover', w: I(im.w - 2 * b), h: I(im.h - 2 * b) } });
       } else if (im.border && !im.cutout){
         // white frame drawn behind, photo inset by the border width (matches the editor)
-        const b = 7;
-        sl.addShape('roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.03,
-          fill: { color: 'FFFFFF' }, line: { type: 'none' },
+        const b = im.borderW != null ? im.borderW : 7;
+        sl.addShape(im.borderW != null ? 'rect' : 'roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.03,
+          fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' },
           shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } });
         sl.addImage({ data, altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b),
           sizing: { type: 'cover', w: I(im.w - 2 * b), h: I(im.h - 2 * b) } });
@@ -9958,10 +10100,81 @@ async function exportPPTX(opts = {}){
           sizing: { type: im.cutout ? 'contain' : 'cover', w: I(im.w), h: I(im.h) } });
       }
     }
+    curClick = null;
+
+    // free arrows, on top of the pictures: one editable curved shape each (story arrows: a
+    // white line over a dark outline)
+    (s.arrows || []).forEach(a => {
+      curClick = a.click || null;
+      const story = a.style === 'story';
+      const col = a.color || (story ? '#FFFFFF' : (dark ? '#E9F1F8' : '#1F2D3A'));
+      const w = story ? (a.width || 16) * 0.62 : (a.width || 3);
+      const c = arrowCtrl(a);
+      const xs = [a.from.x, a.to.x, ...(a.bend ? [c.x] : [])], ys = [a.from.y, a.to.y, ...(a.bend ? [c.y] : [])];
+      const x0 = Math.min(...xs), y0 = Math.min(...ys);
+      const gw = Math.max(2, Math.max(...xs) - x0), gh = Math.max(2, Math.max(...ys) - y0);
+      const end = { x: I(a.to.x - x0), y: I(a.to.y - y0) };
+      const pts = [{ x: I(a.from.x - x0), y: I(a.from.y - y0) },
+        a.bend ? { ...end, curve: { type: 'quadratic', x1: I(c.x - x0), y1: I(c.y - y0) } } : end];
+      const passes = story ? [{ color: '#111820', width: w + 4 }, { color: col, width: w }] : [{ color: col, width: w }];
+      for (const ps of passes)
+        sl.addShape('custGeom', { x: I(x0), y: I(y0), w: I(gw), h: I(gh), points: pts,
+          line: { color: C(ps.color), width: ps.width, endArrowType: 'triangle', cap: 'round' } });
+    });
+    curClick = null;
+    // highlight rings (solid or dashed)
+    (s.rings || []).forEach(r => {
+      curClick = r.click || null;
+      sl.addShape('ellipse', { x: I(r.x), y: I(r.y), w: I(r.w), h: I(r.h), fill: { color: 'FFFFFF', transparency: 100 },
+        line: { color: C(r.color || '#ffffff'), width: Math.max(1, (r.width || 5) * 0.62), ...(r.dash ? { dashType: 'dash' } : {}) } });
+    });
+    curClick = null;
+    // lecture-bundle marks: lines, brackets, a big X
+    const seg = (x1, y1, x2, y2, col, wpt, dash) => {
+      const dx = x2 - x1, dy = y2 - y1;
+      sl.addShape('line', { x: I(Math.min(x1, x2)), y: I(Math.min(y1, y2)), w: Math.max(I(Math.abs(dx)), 0.01), h: Math.max(I(Math.abs(dy)), 0.01),
+        flipH: (dx < 0) !== (dy < 0), line: { color: C(col), width: wpt, cap: 'round', ...(dash ? { dashType: 'dash' } : {}) } });
+    };
+    (s.marks || []).forEach(mk => {
+      curClick = mk.click || null;
+      const col = mk.color || '#ffffff', wpt = Math.max(1, (mk.width || 3) * 0.75);
+      if (mk.kind === 'line') seg(mk.x1, mk.y1, mk.x2, mk.y2, col, wpt, mk.dash);
+      else if (mk.kind === 'cross'){
+        const ix = mk.w * 0.1, iy = mk.h * 0.1;
+        const x1 = mk.x + ix, y1 = mk.y + iy, x2 = mk.x + mk.w - ix, y2 = mk.y + mk.h - iy;
+        for (const [cc, ww] of [['#FFFFFF', wpt + 3.5], [col, wpt]]){ seg(x1, y1, x2, y2, cc, ww); seg(x2, y1, x1, y2, cc, ww); }
+      } else if (mk.kind === 'bracket'){
+        const t = Math.max(10, Math.min(22, (mk.side === 'left' || mk.side === 'right' ? mk.w : mk.h) || 14));
+        let P;
+        if (mk.side === 'right') P = [[0, 0], [t, 0], [t, mk.h], [0, mk.h]];
+        else if (mk.side === 'top') P = [[0, t], [0, 0], [mk.w, 0], [mk.w, t]];
+        else if (mk.side === 'bottom') P = [[0, 0], [0, t], [mk.w, t], [mk.w, 0]];
+        else P = [[t, 0], [0, 0], [0, mk.h], [t, mk.h]];
+        const bw = Math.max(2, ...P.map(q => q[0])), bh = Math.max(2, ...P.map(q => q[1]));
+        sl.addShape('custGeom', { x: I(mk.x), y: I(mk.y), w: I(bw), h: I(bh), points: P.map(q => ({ x: I(q[0]), y: I(q[1]) })),
+          line: { color: C(col), width: wpt } });
+        if (mk.label){
+          const lp = bracketLabelPos(mk, t);
+          if (lp.rotate)
+            sl.addText(mk.label, { x: I(lp.x - mk.h / 2), y: I(lp.y - 14), w: I(mk.h), h: I(28), rotate: 270, align: 'center',
+              fontFace: SERIF, fontSize: 11, italic: true, bold: true, color: C(col) });
+          else
+            sl.addText(mk.label, { x: I(lp.x - 200), y: I(lp.y - 22), w: I(400), h: I(28), align: 'center',
+              fontFace: SERIF, fontSize: 11, italic: true, bold: true, color: C(col) });
+        }
+      }
+    });
+    curClick = null;
+    // the running anchor line beside the headline's accent rule
+    if (s.anchor){
+      const ap = anchorPos(s);
+      T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(760), h: I(26), fontSize: 10, bold: true, italic: true,
+        color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), valign: 'top', shadow: undefined });
+    }
 
     // figure-grid captions, drawn on top of their own photo
     if (cl.annStyle === 'caption'){
-      s.annotations.forEach((a, i) => {
+      s.annotations.forEach((a, i) => { curClick = a.click || null;
         if (i >= maxAnns) return;
         const def = cl.anns[i];
         if (!def) return;
@@ -9972,7 +10185,7 @@ async function exportPPTX(opts = {}){
           fill: { color: (a.bg ? C(a.bg) : '0A121C'), transparency: a.bg ? 0 : 35 }, line: { type: 'none' } });
         T(a.text, { x: I(x + 10), y: I(y), w: I(w - 20), h: I(h), align: a.align || 'center', valign: 'middle',
           fontSize: pt(fs), bold: true, color: a.color ? C(a.color) : 'FFFFFF' });
-      });
+      }); curClick = null;
     }
 
     // footer + attribution — pulled up clear of the frame border when present
@@ -10000,6 +10213,15 @@ async function exportPPTX(opts = {}){
     addFrame(sl, true);
   }
 
+  if (usedClicks){
+    // add the "Appear on click" animations PptxGenJS can't write itself
+    const buf = await p.write({ outputType: 'arraybuffer' });
+    const blob = await addClickAnimations(buf);
+    if (opts.asBlob) return blob;
+    downloadBlob(opts.fileName || (safeName(deck.title) + '.pptx'), blob);
+    toast('PowerPoint downloaded');
+    return;
+  }
   if (opts.asBlob) return await p.write({ outputType: 'blob' });
   await p.writeFile({ fileName: opts.fileName || (safeName(deck.title) + '.pptx') });
   toast('PowerPoint downloaded');
@@ -10075,7 +10297,13 @@ function renderPresent(dir = 0){
   presentNode = node;
   // sequential reveal: each annotation / panel is a build step you advance into
   // the takeaway banner (Annotated figure) is always shown, not a build step
-  presentSteps = deck.motion ? Array.from(node.querySelectorAll('.lf-ann, .lf-panel')).filter(n => !n.classList.contains('lf-takeaway-banner')) : [];
+  const clicked = Array.from(node.querySelectorAll('[data-click]'));
+  if (clicked.length){
+    // click=1, 2, 3…: everything sharing a number appears together, in number order
+    const order = [...new Set(clicked.map(n => +n.dataset.click))].sort((a, b) => a - b);
+    presentSteps = order.map(k => clicked.filter(n => +n.dataset.click === k));
+  } else
+    presentSteps = deck.motion ? Array.from(node.querySelectorAll('.lf-ann, .lf-panel')).filter(n => !n.classList.contains('lf-takeaway-banner')).map(n => [n]) : [];
   // "show fully built" (presentReveal = 1e9, set when stepping to the prior
   // slide) only means something relative to *this* slide's step count — clamp
   // it now so the very next ArrowLeft steps the build back instead of just
@@ -10091,7 +10319,7 @@ function renderPresent(dir = 0){
 /* hide build steps beyond presentReveal; redraw connectors for what's shown */
 function applyPresentReveal(){
   if (!presentNode) return;
-  presentSteps.forEach((eln, i) => eln.classList.toggle('lf-unrevealed', i >= presentReveal));
+  presentSteps.forEach((grp, i) => grp.forEach(eln => eln.classList.toggle('lf-unrevealed', i >= presentReveal)));
   if (presentNode.dataset.conn)
     drawConnectors(presentNode, state.deck.slides[presentIdx], arrowColor(state.deck));
 }
@@ -11618,6 +11846,8 @@ function normBundleAssets(m){
     transparent: a.is_transparent === true || a.is_transparent === 'true',
     cite: a.cite ? String(a.cite) : '',
     alt: String(a.alt || a.label || a.caption || ''),
+    shape: a.shape ? String(a.shape) : '', border: a.border != null ? String(a.border) : '',
+    z: a.z_index != null ? +a.z_index : (a.z != null ? +a.z : null), click: a.click != null ? +a.click : null,
     url: a.source_url ? String(a.source_url) : '',
   }));
 }
@@ -11628,12 +11858,33 @@ function bundleSlotNum(slot){
 /* pull the bundle's layout lines out of the outline (LectureFlow's own parser reads
    the rest): returns the cleaned outline and, per outline slide number, its
    zones (in px), text scale, point placement, visual descriptions and labels */
-const BUNDLE_FIELD = /^\s*(ZONES|TEXT_SCALE|POINT_PLACEMENT|STYLE_REF|ASSETS|VISUAL_(\d+)|LABEL_(\d+))\s*:\s*(.*)$/i;
+const BUNDLE_FIELD = /^\s*(ZONES|TEXT_SCALE|POINT_PLACEMENT|STYLE_REF|ASSETS|ANNOTATIONS|CONNECTORS|CONTINUE_FROM|CALLBACK|SECTION_HUB|PERSISTENT_ANCHOR|VISUAL_(\d+)|LABEL_(\d+))\s*:\s*(.*)$/i;
+/* the marks an ANNOTATIONS / CONNECTORS item can name */
+const MARK_KIND = /^\s*[-*•]?\s*(dashed[-_ ]circle|solid[-_ ]circle|circle|ring|dashed[-_ ]line|solid[-_ ]line|line|bracket|cross[-_ ]?out|x[-_]?out|curved[-_ ]white[-_ ]outline|curved[-_ ]arrow|white[-_ ]arrow|straight[-_ ]arrow|arrow|connector)\b\s*:?\s*(.*)$/i;
+/* key=value pairs: "x=40%, y=30%, label=\"Classical, then eco\", border=3px white" */
+function parseKV(str){
+  const o = {};
+  const re = /([A-Za-z_][\w-]*)\s*=\s*("([^"]*)"|'([^']*)'|“([^”]*)”|[^|;]*?)(?=\s*(?:[,|;]\s*[A-Za-z_][\w-]*\s*=|[,|;]?\s*$))/g;
+  let m;
+  while ((m = re.exec(String(str || '')))){
+    const v = m[3] != null ? m[3] : m[4] != null ? m[4] : m[5] != null ? m[5] : m[2].trim();
+    o[m[1].toLowerCase().replace(/-/g, '_')] = v;
+    if (m[0] === '') re.lastIndex++;
+  }
+  return o;
+}
+/* "{click=2}", "(click=2)", "[click=2]" or "| click=2" at the end of a line */
+const CLICK_TAG = /\s*(?:\{\s*click\s*=\s*(\d+)\s*\}|\(\s*click\s*=\s*(\d+)\s*\)|\[\s*click\s*=\s*(\d+)\s*\](?!\])|\|\s*click\s*=\s*(\d+))\s*$/i;
+function newBundleMeta(){
+  return { zones: {}, scale: {}, visuals: {}, labels: {}, placement: '', marks: [], pointClicks: {}, calloutClick: null,
+    continueFrom: null, callbacks: [], hub: null, anchor: null };
+}
 const OUTLINE_FIELD = /^\s*(TYPE|HEADLINE|HEADING|TITLE|LAYOUT|FORMAT|POINTS|BULLETS|CONTENT|CALLOUT|HIGHLIGHT|QUOTE|STAT|FIGURE|IMAGE|VISUAL|IMG|PHOTO|NOTES?|SPEAKER\s*NOTES?|ROOTS?|ETYMOLOGY|SAY|PRONUNCIATION|DRAW(?:ING)?)\s*[:\-]/i;
 function splitBundleOutline(text){
   const meta = {};
+  const lecture = { hubs: null, anchors: [] };
   const out = [];
-  let num = null, block = null;
+  let num = null, block = null, inPoints = false, pointIdx = 0;
   let lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   // a "Title:" header line names the lecture (the "# …" line may just say what format this is)
   const tl = lines.findIndex(l => /^\s*title\s*:/i.test(l));
@@ -11645,17 +11896,42 @@ function splitBundleOutline(text){
   }
   for (const line of lines){
     const sm = line.match(/^\s*(?:slide\s*)?(\d+)\s*[.):]\s*\S/i);
-    if (sm && !/^\s{4,}/.test(line)){ num = parseInt(sm[1], 10); block = null; }
+    if (sm && !/^\s{4,}/.test(line)){ num = parseInt(sm[1], 10); block = null; inPoints = false; pointIdx = 0; }
     const f = line.match(BUNDLE_FIELD);
+    // items of an ANNOTATIONS / CONNECTORS block
+    if ((block === 'marks') && num != null && line.trim() && !f && !OUTLINE_FIELD.test(line)){
+      const mk = line.match(MARK_KIND);
+      if (mk){ meta[num].marks.push({ kind: mk[1].toLowerCase().replace(/[\s_]+/g, '-'), ...parseKV(mk[2]) }); continue; }
+    }
+    // header lines (before slide 1): lecture-wide hubs and running anchors
+    if (f && num == null && /^(SECTION_HUB|PERSISTENT_ANCHOR)$/i.test(f[1])){
+      const kv = parseKV(f[4]);
+      if (/^SECTION_HUB$/i.test(f[1])) lecture.hubs = { ...kv, raw: f[4].trim() };
+      else lecture.anchors.push({ ...kv, raw: f[4].trim() });
+      continue;
+    }
     const zoneLine = /^\s*[A-Za-z][\w-]*\s*:\s*\(?\s*(?:x\s*=\s*)?-?[\d.]+\s*%?\s*,\s*(?:y\s*=\s*)?-?[\d.]+\s*%?\s*,/i.test(line);
     if (zoneLine && num != null && block === 'zones'){ readZones(line, meta[num].zones); continue; }
     if (f && num != null){
-      const m = meta[num] || (meta[num] = { zones: {}, scale: {}, visuals: {}, labels: {}, placement: '' });
+      const m = meta[num] || (meta[num] = newBundleMeta());
       const key = f[1].toUpperCase(), rest = f[4].trim();
+      inPoints = false;
       if (key === 'ZONES'){ block = 'zones'; readZones(rest, m.zones); }
       else if (key === 'TEXT_SCALE'){ block = 'scale'; readScale(rest, m.scale); }
       else if (key === 'POINT_PLACEMENT'){ block = null; m.placement = rest.toLowerCase().split(/[\s(]/)[0].replace(/_+/g, '-'); }
       else if (key === 'STYLE_REF' || key === 'ASSETS'){ block = null; }
+      else if (key === 'ANNOTATIONS' || key === 'CONNECTORS'){
+        block = 'marks';
+        // one-line form: "ANNOTATIONS: dashed-circle x=.., y=..; cross_out on=VISUAL_2"
+        for (const part of rest.split(/\s*;\s*/)){
+          const mk = part.match(MARK_KIND);
+          if (mk) m.marks.push({ kind: mk[1].toLowerCase().replace(/[\s_]+/g, '-'), ...parseKV(mk[2]) });
+        }
+      }
+      else if (key === 'CONTINUE_FROM'){ block = null; const kv = parseKV(rest); m.continueFrom = { ...kv, slide: parseInt(kv.slide || rest, 10) }; }
+      else if (key === 'CALLBACK'){ block = null; m.callbacks.push(parseKV(rest)); }
+      else if (key === 'SECTION_HUB'){ block = null; m.hub = { ...parseKV(rest), raw: rest }; }
+      else if (key === 'PERSISTENT_ANCHOR'){ block = null; m.anchor = { ...parseKV(rest), raw: rest }; }
       else if (f[2]){ block = null; m.visuals[+f[2]] = rest; }
       else if (f[3]){ block = null; m.labels[+f[3]] = rest; }
       continue;                       // keep these lines out of the outline itself
@@ -11666,13 +11942,29 @@ function splitBundleOutline(text){
     if (block && num != null && line.trim() && ((block === 'zones' && looksZone) || (block === 'scale' && looksScale)
         || (!OUTLINE_FIELD.test(line) && !/^\s*(?:slide\s*)?\d+\s*[.):]/i.test(line)))){
       if (block === 'zones') readZones(line, meta[num].zones);
-      else readScale(line, meta[num].scale);
+      else if (block === 'scale') readScale(line, meta[num].scale);
       continue;
     }
     block = null;
-    out.push(line);
+    // click order on points and the bottom line: "- Point text {click=1}"
+    let ln = line;
+    if (num != null){
+      if (/^\s*(POINTS|BULLETS|CONTENT)\s*:/i.test(ln)) inPoints = true;
+      else if (OUTLINE_FIELD.test(ln)) inPoints = false;
+      const ck = ln.match(CLICK_TAG);
+      const isPoint = inPoints && /^\s*[-*•]\s+/.test(ln);
+      if (ck){
+        const n = +(ck[1] || ck[2] || ck[3] || ck[4]);
+        ln = ln.replace(CLICK_TAG, '');
+        const m = meta[num] || (meta[num] = newBundleMeta());
+        if (isPoint) m.pointClicks[pointIdx] = n;
+        else if (/^\s*(CALLOUT|HIGHLIGHT)\s*:/i.test(ln)) m.calloutClick = n;
+      }
+      if (isPoint) pointIdx++;
+    }
+    out.push(ln);
   }
-  return { outline: out.join('\n'), meta };
+  return { outline: out.join('\n'), meta, lecture };
 }
 function bundleKey(k){
   k = String(k).toLowerCase().replace(/[\s-]+/g, '_');
@@ -11690,12 +11982,17 @@ function bundleKey(k){
 }
 function readZones(text, into){
   const re = /([A-Za-z][\w-]*)\s*[:=]?\s*\(?\s*(?:x\s*=\s*)?(-?[\d.]+)\s*%?\s*,\s*(?:y\s*=\s*)?(-?[\d.]+)\s*%?\s*,\s*(?:w\s*=\s*)?([\d.]+)\s*%?\s*,\s*(?:h\s*=\s*)?([\d.]+)\s*%?\s*\)?/gi;
+  const hits = [];
   let m;
-  while ((m = re.exec(text))){
+  while ((m = re.exec(text))) hits.push({ m, end: re.lastIndex });
+  hits.forEach((hit, i) => {
+    const m = hit.m;
     const [x, y, w, h] = [m[2], m[3], m[4], m[5]].map(Number);
+    const tail = text.slice(hit.end, i + 1 < hits.length ? hits[i + 1].m.index : text.length).split('|')[0];
+    const attrs = parseKV(tail);
     into[bundleKey(m[1])] = { x: Math.round(x / 100 * BUNDLE_W), y: Math.round(y / 100 * BUNDLE_H),
-      w: Math.round(w / 100 * BUNDLE_W), h: Math.round(h / 100 * BUNDLE_H) };
-  }
+      w: Math.round(w / 100 * BUNDLE_W), h: Math.round(h / 100 * BUNDLE_H), ...(Object.keys(attrs).length ? { attrs } : {}) };
+  });
 }
 function readScale(text, into){
   for (const part of String(text).split(/\s*[|;]\s*|,\s*(?=[A-Za-z][\w-]*\s*[:=]?\s*[\d.]+\s*(?:pt|px))/)){
@@ -11728,6 +12025,9 @@ function applyBundleSlide(s, m){
       ...(t ? { fs: t.fs } : {}), ...(t && t.weight ? { weight: t.weight } : {}), ...(t && t.italic ? { italic: true } : {}) };
   };
   const visualOnly = place === 'visual-only' || place === 'integrated-in-diagram';
+  (s.annotations || []).forEach((a, i) => { if (m.pointClicks && m.pointClicks[i] != null) a.click = m.pointClicks[i]; });
+  if (m.calloutClick != null) s.calloutClick = m.calloutClick;
+  if (s.type === 'roadmap') s.roadmapStops = (s.annotations || []).map(a => stripFill(a.text));
   const numbered = s.type === 'takeaway' || NUMBERED_PLACEMENTS.includes(place) || (s.type === 'content' && s.layout === 'statement');
   if (s.type === 'roadmap' && visualOnly){
     // the bundle's own roadmap picture replaces LectureFlow's drawn one
@@ -11840,6 +12140,9 @@ function cornerFloodCutout(src, tol = 38){
 /* one manifest picture into its slide's VISUAL_N zone, whole (contain, never cropped) */
 async function placeBundleAsset(s, a){
   const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + a.slot];
+  const za = (z && z.attrs) || {};
+  const shape = String(za.shape || a.shape || '').toLowerCase();
+  const isGif = /\.gif(\?|#|$)/i.test(a.src) || /^data:image\/gif/i.test(a.src);
   const im = { id: uid(), src: a.src, cutout: false, cutSrc: null,
     attr: a.cite ? { title: a.cite, sourceName: a.cite, ...(a.url ? { pageUrl: a.url } : {}) } : {} };
   if (a.alt || (s.bundle && s.bundle.visuals && s.bundle.visuals[a.slot])) im.desc = a.alt || s.bundle.visuals[a.slot];
@@ -11847,22 +12150,41 @@ async function placeBundleAsset(s, a){
   // a site that blocks cross-origin requests keeps its link and is retried on export)
   await embedImage(im);
   if (/^https?:/i.test(im.src)){
-    const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(im.src.replace(/^https?:\/\//i, '')) + '&output=' + (a.removeBg ? 'png' : 'jpg') };
+    const viaProxy = { src: 'https://images.weserv.nl/?url=' + encodeURIComponent(im.src.replace(/^https?:\/\//i, ''))
+      + (isGif ? '&n=-1&output=gif' : '&output=' + (a.removeBg || shape === 'cutout' ? 'png' : 'jpg')) };
     await embedImage(viaProxy);
     if (viaProxy.src.startsWith('data:')) im.src = viaProxy.src;
   }
   let dim;
   try { dim = await loadImageDim(im.src); } catch (e){ return null; }
   const isPngData = /^data:image\/png;base64,/i.test(a.src);
-  if (a.transparent || (isPngData && !a.removeBg && a.transparent !== false && await hasTransparency(im.src))){
+  const masked = shape === 'circle' || shape === 'oval' || shape === 'ellipse';
+  if (isGif || masked || shape === 'rect'){
+    // animated GIFs stay untouched (a cut-out would freeze them); circles and ovals are masked photos
+  } else if (a.transparent || (isPngData && !a.removeBg && a.transparent !== false && await hasTransparency(im.src))){
     im.cutout = true; im.cutSrc = im.src;
-  } else if (a.removeBg){
+  } else if (a.removeBg || shape === 'cutout'){
     let cut = null;
     try { cut = await cutoutBestAvailable(im, {}); } catch (e){}
     if (!cut) try { cut = await cornerFloodCutout(im.src); } catch (e){}
     if (cut){ im.cutout = true; im.cutSrc = cut; }
   }
-  Object.assign(im, z ? fitRect(dim.w, dim.h, z) : defaultImagePlacement(s, dim.w, dim.h));
+  if (masked && z){
+    // a circle is the largest square in the zone, an oval fills it; the photo is cropped to the mask
+    const side = Math.min(z.w, z.h);
+    Object.assign(im, shape === 'circle' ? { x: z.x + (z.w - side) / 2, y: z.y + (z.h - side) / 2, w: side, h: side }
+      : { x: z.x, y: z.y, w: z.w, h: z.h });
+    im.oval = true;
+  } else Object.assign(im, z ? fitRect(dim.w, dim.h, z) : defaultImagePlacement(s, dim.w, dim.h));
+  if (masked && !z) im.oval = true;
+  const bd = parseBorder(za.border != null ? za.border : a.border);
+  if (bd){ im.borderW = bd.w; im.borderColor = bd.color; if (!im.oval && !im.cutout) im.border = true; }
+  else if (bd === false){ im.borderW = 0; }
+  const zi = za.z_index != null ? +za.z_index : a.z;
+  if (zi != null && !isNaN(zi)) im.z = 10 + zi;
+  const ck = za.click != null ? +za.click : a.click;
+  if (ck) im.click = ck;
+  if (isGif) im.gif = true;
   im.altFor = imgFingerprint(im);
   im.bundleSlot = a.slot;
   // keep the label paired with its picture
@@ -11889,11 +12211,254 @@ function hasTransparency(src){
   });
 }
 
+/* "3px white", "4 #ffffff", "true", "none" → { w, color } (false = no border) */
+function parseBorder(v){
+  if (v == null || v === '') return null;
+  const t = String(v).trim().toLowerCase();
+  if (/^(none|no|false|0|0px)$/.test(t)) return false;
+  const wm = t.match(/([\d.]+)\s*(px|pt)?/);
+  const w = wm ? Math.max(1, Math.round(parseFloat(wm[1]) * (wm[2] === 'pt' ? PT_PX : 1))) : 5;
+  const cm = t.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/i) || t.match(/\b(white|black|navy|ochre|gold|red|teal|green|blue|gray|grey|accent)\b/);
+  const named = { white: '#ffffff', black: '#111820', navy: '#1f2f4a', ochre: '#c58a2a', gold: '#d9a521', red: '#d93a33',
+    teal: '#178a8a', green: '#2f8f4e', blue: '#2563c9', gray: '#8a98a6', grey: '#8a98a6' };
+  const color = cm ? (named[cm[0]] || (cm[0] === 'accent' ? null : cm[0])) : '#ffffff';
+  return { w, color };
+}
+/* "40%" of span, "120px", or a bare number (a percentage) */
+function bundlePct(v, span){
+  if (v == null || v === '') return null;
+  const t = String(v).trim();
+  const n = parseFloat(t);
+  if (isNaN(n)) return null;
+  return /px$/i.test(t) ? n : n / 100 * span;
+}
+/* where a named zone sits on this slide: a placed picture wins over its zone */
+function bundleRef(s, m, name){
+  if (!name) return null;
+  const k = bundleKey(String(name).trim());
+  if (k === 'slide' || k === 'canvas' || k === 'page') return { x: 0, y: 0, w: BUNDLE_W, h: BUNDLE_H };
+  const vm = k.match(/^visual_(\d+)$/);
+  if (vm){
+    const im = s.images.find(i => i.bundleSlot === +vm[1] && !i.callback);
+    if (im) return { x: im.x, y: im.y, w: im.w, h: im.h, img: im, oval: !!im.oval };
+  }
+  if (k === 'callback'){
+    const im = s.images.find(i => i.callback);
+    if (im) return { x: im.x, y: im.y, w: im.w, h: im.h, img: im };
+  }
+  const z = m && m.zones && m.zones[k];
+  return z ? { x: z.x, y: z.y, w: z.w, h: z.h } : null;
+}
+/* a mark's own box: percentages of the slide, or of the zone it is "in" / "on" */
+function markRect(s, m, o){
+  const ref = bundleRef(s, m, o.in || o.on || o.zone || o.target || o.over);
+  const base = ref || { x: 0, y: 0, w: BUNDLE_W, h: BUNDLE_H };
+  if (o.x != null && o.y != null){
+    const x = base.x + bundlePct(o.x, base.w), y = base.y + bundlePct(o.y, base.h);
+    const w = o.w != null ? bundlePct(o.w, base.w) : (o.r != null ? 2 * bundlePct(o.r, base.w) : base.w * 0.15);
+    const h = o.h != null ? bundlePct(o.h, base.h) : (o.r != null ? w : w);
+    return { x, y, w, h, ref };
+  }
+  return ref ? { x: ref.x, y: ref.y, w: ref.w, h: ref.h, ref } : null;
+}
+/* where the ray from a box's centre toward (tx, ty) leaves the box (or its oval) */
+function rectExit(r, tx, ty, gap = 10){
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const dx = tx - cx, dy = ty - cy, len = Math.hypot(dx, dy) || 1;
+  let t;
+  if (r.oval){ const a = r.w / 2, b = r.h / 2; t = 1 / Math.sqrt((dx * dx) / (a * a) + (dy * dy) / (b * b)); }
+  else t = Math.min(Math.abs((r.w / 2) / (dx || 1e-9)), Math.abs((r.h / 2) / (dy || 1e-9)));
+  return { x: Math.round(cx + dx * t + dx / len * gap), y: Math.round(cy + dy * t + dy / len * gap) };
+}
+function markColor(s, deck, rect, fallbackWhite = true){
+  if (!rect) return null;
+  const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+  const overImage = s.images.some(im => !im.cutout && cx > im.x && cx < im.x + im.w && cy > im.y && cy < im.y + im.h);
+  if (overImage && fallbackWhite) return '#ffffff';
+  const pal = palette(deck);
+  return isDark(s) ? pal.accent : (pal.accentInk || pal.accent);
+}
+
+/* CONTINUE_FROM, CALLBACK, ANNOTATIONS / CONNECTORS, PERSISTENT_ANCHOR and SECTION_HUB */
+function applyBundleExtras(d, meta, lecture){
+  const bySrc = n => d.slides.find(x => x.srcNum === n && !x.recap && !x.hub);
+  const nums = Object.keys(meta).map(Number).sort((a, b) => a - b);
+  const clone = (im, extra) => ({ ...JSON.parse(JSON.stringify(im)), id: uid(), ...extra });
+
+  // progressive builds: the earlier slide's base visual, in the same place (chains follow in order)
+  for (const n of nums){
+    const m = meta[n], s = bySrc(n);
+    if (!s || !m.continueFrom || !m.continueFrom.slide) continue;
+    const src = bySrc(m.continueFrom.slide);
+    if (!src) continue;
+    const all = /^(all|every)/i.test(m.continueFrom.visuals || m.continueFrom.visual || '');
+    let base = src.images.filter(im => !im.callback && (all || im.bundleSlot === 1 || im.continued));
+    if (!base.length && src.images.length) base = [src.images.find(im => !im.callback)].filter(Boolean);
+    const copies = base.map(im => clone(im, { continued: true, click: null }));
+    s.images = [...copies, ...s.images];
+    if (/^(all|yes|true)/i.test(m.continueFrom.marks || m.continueFrom.annotations || '')){
+      s.rings = [...(src.rings || []).map(r => ({ ...r, id: uid(), click: null })), ...(s.rings || [])];
+      s.marks = [...(src.marks || []).map(r => ({ ...r, id: uid(), click: null })), ...(s.marks || [])];
+      s.arrows = [...(src.arrows || []).map(r => ({ ...JSON.parse(JSON.stringify(r)), id: uid(), click: null })), ...(s.arrows || [])];
+    }
+  }
+
+  // callbacks: a small copy of an earlier slide's main picture, optionally crossed out
+  for (const n of nums){
+    const m = meta[n], s = bySrc(n);
+    if (!s) continue;
+    for (const cb of m.callbacks || []){
+      const src = bySrc(parseInt(cb.slide, 10));
+      const im0 = src && (src.images.find(im => im.bundleSlot === 1 && !im.callback) || src.images.find(im => !im.callback));
+      if (!im0) continue;
+      const corner = String(cb.zone || cb.at || 'top-right').toLowerCase();
+      const W = cb.w ? bundlePct(cb.w, BUNDLE_W) : 190, H = cb.h ? bundlePct(cb.h, BUNDLE_H) : 124;
+      let box;
+      if (cb.x != null && cb.y != null) box = { x: bundlePct(cb.x, BUNDLE_W), y: bundlePct(cb.y, BUNDLE_H), w: W, h: H };
+      else if (m.zones[bundleKey(corner)]) box = { ...m.zones[bundleKey(corner)] };
+      else box = { x: /left/.test(corner) ? 80 : BUNDLE_W - 60 - W, y: /bottom/.test(corner) ? BUNDLE_H - 120 - H : 22, w: W, h: H };
+      const ratio = im0.w / im0.h;
+      const fit = fitRect(ratio * 1000, 1000, box);
+      const thumb = clone(im0, { ...fit, callback: true, continued: false, click: cb.click ? +cb.click : null, bundleSlot: null,
+        z: 30, border: !im0.cutout && !im0.oval, borderW: im0.cutout ? undefined : 3, borderColor: '#ffffff' });
+      s.images.push(thumb);
+      // keep the headline clear of a top corner thumbnail
+      if (box.y < 120){
+        s.boxes = s.boxes || {};
+        const hb = s.boxes.headline || (s.boxes.headline = {});
+        const hx = hb.x != null ? hb.x : 80;
+        if (!/left/.test(corner)) hb.w = Math.max(400, Math.min(hb.w || 1120, fit.x - 24 - hx));
+      }
+      if (/cross|x/i.test(cb.stamp || '')){
+        (s.marks = s.marks || []).push({ id: uid(), kind: 'cross', x: fit.x, y: fit.y, w: fit.w, h: fit.h,
+          color: '#d93a33', width: 9, click: cb.stamp_click ? +cb.stamp_click : (cb.click ? +cb.click : null), onImg: thumb.id });
+      }
+    }
+  }
+
+  // drawn marks and connectors
+  for (const n of nums){
+    const m = meta[n], s = bySrc(n);
+    if (!s || !(m.marks || []).length) continue;
+    for (const o of m.marks){
+      const click = o.click ? +o.click : null;
+      const kind = /arrow|connector|outline/.test(o.kind) ? 'arrow:' + o.kind : o.kind;
+      if (/circle|ring/.test(kind) && !kind.startsWith('arrow:')){
+        const r = markRect(s, m, o);
+        if (!r) continue;
+        // a ring "on" a whole zone sits just outside it
+        const pad = (o.x == null && r.ref) ? Math.round(Math.min(r.w, r.h) * 0.06) : 0;
+        (s.rings = s.rings || []).push({ id: uid(), x: Math.round(r.x - pad), y: Math.round(r.y - pad), w: Math.round(r.w + 2 * pad), h: Math.round(r.h + 2 * pad),
+          color: (parseBorder(o.color || '') || {}).color || markColor(s, d, r), width: o.width ? parseFloat(o.width) : 5,
+          dash: /dash/.test(kind) || /dash/i.test(o.style || ''), click });
+      } else if (/line/.test(kind) && !kind.startsWith('arrow:')){
+        let a, b;
+        const ref = bundleRef(s, m, o.in || o.on || o.zone);
+        const base = ref || { x: 0, y: 0, w: BUNDLE_W, h: BUNDLE_H };
+        if (o.x1 != null){
+          a = { x: base.x + bundlePct(o.x1, base.w), y: base.y + bundlePct(o.y1, base.h) };
+          b = { x: base.x + bundlePct(o.x2, base.w), y: base.y + bundlePct(o.y2, base.h) };
+        } else if (o.from && o.to){
+          const A = bundleRef(s, m, o.from), B = bundleRef(s, m, o.to);
+          if (!A || !B) continue;
+          a = rectExit(A, B.x + B.w / 2, B.y + B.h / 2, 6); b = rectExit(B, A.x + A.w / 2, A.y + A.h / 2, 6);
+        } else {
+          const r = markRect(s, m, o);
+          if (!r) continue;
+          // a box draws its horizontal centre line unless it is taller than wide
+          if (r.h > r.w){ a = { x: r.x + r.w / 2, y: r.y }; b = { x: r.x + r.w / 2, y: r.y + r.h }; }
+          else { a = { x: r.x, y: r.y + r.h / 2 }; b = { x: r.x + r.w, y: r.y + r.h / 2 }; }
+        }
+        (s.marks = s.marks || []).push({ id: uid(), kind: 'line', x1: Math.round(a.x), y1: Math.round(a.y), x2: Math.round(b.x), y2: Math.round(b.y),
+          dash: !/solid/.test(kind), color: (parseBorder(o.color || '') || {}).color || markColor(s, d, { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }),
+          width: o.width ? parseFloat(o.width) : 3, click });
+      } else if (kind === 'bracket'){
+        const r = markRect(s, m, o);
+        if (!r) continue;
+        (s.marks = s.marks || []).push({ id: uid(), kind: 'bracket', x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h),
+          side: String(o.side || (r.w > r.h ? 'top' : 'left')).toLowerCase(), label: o.label || o.text || '',
+          color: (parseBorder(o.color || '') || {}).color || markColor(s, d, r, false), width: o.width ? parseFloat(o.width) : 3, click });
+      } else if (/cross|x-?out/.test(kind)){
+        const r = markRect(s, m, o);
+        if (!r) continue;
+        (s.marks = s.marks || []).push({ id: uid(), kind: 'cross', x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h),
+          color: (parseBorder(o.color || '') || {}).color || '#d93a33', width: o.width ? parseFloat(o.width) : 9, click,
+          onImg: r.ref && r.ref.img ? r.ref.img.id : null });
+      } else if (kind.startsWith('arrow:')){
+        let a, b;
+        if (o.from && o.to){
+          const A = bundleRef(s, m, o.from), B = bundleRef(s, m, o.to);
+          if (!A || !B) continue;
+          a = rectExit(A, B.x + B.w / 2, B.y + B.h / 2, 8); b = rectExit(B, A.x + A.w / 2, A.y + A.h / 2, 12);
+        } else if (o.x1 != null){
+          a = { x: bundlePct(o.x1, BUNDLE_W), y: bundlePct(o.y1, BUNDLE_H) }; b = { x: bundlePct(o.x2, BUNDLE_W), y: bundlePct(o.y2, BUNDLE_H) };
+        } else continue;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const curved = !/straight/.test(kind) && !/^(0|none|straight)$/i.test(o.bend || '');
+        let bend = 0;
+        if (curved){
+          const bv = String(o.bend || '').toLowerCase();
+          const sign = /left|up|ccw|-/.test(bv) ? -1 : 1;
+          const mag = parseFloat(bv) ? Math.abs(bundlePct(bv, len)) : len * 0.22;
+          bend = Math.round(sign * mag);
+        }
+        const white = /white|outline/.test(kind) || /white/i.test(o.color || '');
+        (s.arrows = s.arrows || []).push({ id: uid(), from: { x: Math.round(a.x), y: Math.round(a.y) }, to: { x: Math.round(b.x), y: Math.round(b.y) },
+          bend, style: white ? 'story' : undefined, width: white ? (o.width ? parseFloat(o.width) : 11) : (o.width ? parseFloat(o.width) : 4),
+          color: white ? '#ffffff' : ((parseBorder(o.color || '') || {}).color || markColor(s, d, { x: a.x, y: a.y, w: 1, h: 1 })), click });
+      }
+    }
+  }
+
+  // running anchor line (lecture-wide in the header, or from a slide onward)
+  const anchors = [...(lecture.anchors || [])];
+  for (const n of nums) if (meta[n].anchor) anchors.push({ ...meta[n].anchor, from: n });
+  for (const an of anchors){
+    let text = an.text || an.label || an.line || String(an.raw || '').replace(/,?\s*(slides|from|to)\s*=\s*[^,]*/gi, '').trim();
+    text = text.replace(/^["“]|["”]$/g, '').trim();
+    if (!text) continue;
+    const rm = String(an.slides || '').match(/(\d+)\s*(?:\.\.|–|-|to)\s*(\d+)/);
+    const lo = rm ? +rm[1] : (an.from || 1), hi = rm ? +rm[2] : (an.to ? +an.to : 1e9);
+    for (const s of d.slides)
+      if (s.srcNum != null && s.srcNum >= lo && s.srcNum <= hi && s.type !== 'title') s.anchor = text;
+  }
+
+  // section hubs: the roadmap again at each section boundary, this step highlighted
+  const roadmap = d.slides.find(x => (x.type === 'roadmap' || x.bundleRoadmap) && !x.recap);
+  const stops = roadmap ? (roadmap.roadmapStops || roadmap.annotations.map(a => stripFill(a.text))) : [];
+  const hubAt = [];
+  const lh = lecture.hubs;
+  if (lh){
+    const list = String(lh.before || lh.slides || lh.at || '').match(/\d+/g);
+    if (list) list.forEach((v, i) => hubAt.push({ before: +v, step: i + 1 }));
+    else if (/auto|section|yes|true|on/i.test(lh.raw || ''))
+      d.slides.filter(x => x.type === 'section' && x.srcNum != null).forEach((x, i) => hubAt.push({ before: x.srcNum, step: i + 1 }));
+  }
+  for (const n of nums){
+    const h = meta[n].hub;
+    if (!h || /^(no|none|false|off)$/i.test(h.raw || '')) continue;
+    hubAt.push({ before: n, step: h.step ? +h.step : null });
+  }
+  hubAt.sort((a, b) => a.before - b.before);
+  let auto = 0;
+  if (roadmap && stops.length) for (const h of hubAt){
+    const target = bySrc(h.before);
+    if (!target) continue;
+    const step = h.step != null ? h.step : ++auto;
+    if (h.step != null) auto = h.step;
+    const hub = { ...JSON.parse(JSON.stringify(roadmap)), id: uid(), type: 'roadmap', recap: true, hub: true, srcNum: null,
+      recapHighlight: Math.max(0, Math.min(stops.length - 1, step - 1)), images: [], texts: [], boxes: {}, layout: null,
+      rings: [], marks: [], arrows: [], anchor: null, bundle: null, bundleRoadmap: false,
+      annotations: stops.map(t => ({ id: uid(), text: t, full: t })), notes: `Section ${step}: ${stops[step - 1] || ''}` };
+    d.slides.splice(d.slides.indexOf(target), 0, hub);
+  }
+}
+
 async function importLectureBundle(file){
   let parsed;
   try { parsed = parseBundleHtml(await file.text()); }
   catch (e){ toast('Could not read the bundle: ' + e.message, 9000); return null; }
-  const { outline, meta } = splitBundleOutline(parsed.outline);
+  const { outline, meta, lecture } = splitBundleOutline(parsed.outline);
   toast('Building the lecture from the bundle…', 4000);
   const deck = await buildPastedLecture(outline, { fill: false });
   if (!deck) { toast('The bundle\'s outline had no slides.', 8000); return null; }
@@ -11914,6 +12479,7 @@ async function importLectureBundle(file){
     try { (await placeBundleAsset(s, a)) ? placed++ : failed++; } catch (e){ failed++; }
     if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
   }
+  applyBundleExtras(d, meta, lecture);
   // picture credits go into the speaker notes
   for (const s of d.slides) if (credits[s.id])
     s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');

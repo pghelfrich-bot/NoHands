@@ -1,0 +1,120 @@
+LECTUREFLOW LECTURE BUNDLE: FIELD REFERENCE
+============================================
+
+A Lecture Bundle is one .html file with two blocks:
+
+  <script type="text/plain" id="lecture-outline"> ...the outline... </script>
+  <script type="application/json" id="slide-assets-manifest"> {"assets": [...]} </script>
+
+Open it in LectureFlow with Home > "Open lecture bundle". LectureFlow keeps its
+own theme (colours, fonts, backgrounds). The bundle decides where things go, how
+big the text is, which pictures fill which slot, and what appears on which click.
+
+All coordinates are percentages of the 16:9 slide (x and w across, y and h down),
+unless a mark is placed "in=" or "on=" a zone; then they are percentages of that zone.
+
+
+1. LECTURE HEADER (before slide 1)
+----------------------------------
+Title: What Ecotoxicology Is: Metals and Anions
+Reading: Principles of Ecotoxicology, pp. 3-7
+Mode: fill-in                      (optional: projector / presenter / handout versions)
+Projector theme: light             (with Mode: fill-in)
+PERSISTENT_ANCHOR: text="oikos = house · toxikon = poison", slides=4..18
+SECTION_HUB: before=5,9,13,16      (or: SECTION_HUB: auto  = before every TYPE: section slide)
+
+PERSISTENT_ANCHOR puts a small italic line in the top-left corner, beside the
+headline's accent rule, on every slide in the range (outline slide numbers).
+Several anchors are fine; a later one wins where ranges overlap.
+
+SECTION_HUB re-inserts the Roadmap before the listed slides. Hub 1 highlights stop 1,
+hub 2 highlights stop 2, and so on; finished stops are dimmed, later ones shown
+as normal. The hubs are LectureFlow's drawn roadmap, even when slide 3's roadmap is a
+picture (point placement visual-only); the roadmap's POINTS are the stops.
+
+
+2. PER-SLIDE FIELDS (in addition to TYPE, LAYOUT, HEADLINE, POINTS, CALLOUT, NOTES...)
+--------------------------------------------------------------------------------------
+TEXT_SCALE: HEADLINE=36pt bold | POINTS=22pt | CALLOUT=20pt italic
+POINT_PLACEMENT: left-sparse-anchors | wide-spaced-left | label-under-each-slot |
+                 centered-hero-question | visual-only | integrated-in-diagram |
+                 open-numbered-statement | clean-numbered-list
+ZONES:
+  HEADLINE: x=4%, y=5%, w=92%, h=10%
+  ETYM:     x=4%, y=13%, w=92%, h=6%          (SAY above ROOTS)
+  POINTS:   x=5%, y=26%, w=37%, h=52%
+  VISUAL_1: x=44%, y=19%, w=52%, h=63%, shape=rect, border=4px white, z_index=1
+  VISUAL_2: x=78%, y=12%, w=18%, h=32%, shape=circle, border=5px white, z_index=3, click=2
+  LABEL_1:  x=4%, y=68%, w=21%, h=14%         (label-under-each-slot)
+  CALLOUT:  x=4%, y=88%, w=78%, h=7%
+
+VISUAL_N options (on its ZONES line, or as fields of its manifest entry):
+  shape=rect      the photo fits its zone whole (never cropped)
+  shape=oval      the photo fills the zone, cropped to an ellipse
+  shape=circle    the largest circle in the zone, photo cropped to it
+  shape=cutout    background removed (transparent PNG)
+  border=4px white   crisp border: width, then a colour (white, black, navy, #hex)
+  border=none     no border
+  z_index=3       draw order: higher sits on top (an inset circle over a main photo's rim)
+  click=2         appears on the 2nd click
+
+ANNOTATIONS:  (drawn on top of the slide; each item on its own line)
+  - dashed-circle: in=VISUAL_1, x=30%, y=28%, w=34%, h=42%, click=1
+  - solid-circle: on=VISUAL_2                     (a ring just outside that zone)
+  - dashed-line: x1=6%, y1=88%, x2=62%, y2=88%
+  - dashed-line: from=VISUAL_1, to=VISUAL_2        (edge to edge)
+  - bracket: x=2.5%, y=19%, w=1.6%, h=68%, side=left, label="Classical toxicology"
+  - cross_out: on=VISUAL_2, click=3                (big X over that element)
+  Optional on any item: color=white | navy | #hex, width=4, click=N
+
+CONNECTORS:
+  - curved-white-outline: from=VISUAL_1, to=VISUAL_2, click=2
+  - curved-white-outline: from=VISUAL_2, to=POINTS, bend=left
+  - straight-arrow: from=VISUAL_1, to=VISUAL_3
+  The arrow runs from the edge of one zone to the edge of the other.
+  bend=left / right flips the curve; bend=30% sets how deep it bows; bend=0 is straight.
+  Zones that can be named: VISUAL_N, LABEL_N, HEADLINE, POINTS, CALLOUT, ETYM,
+  CALLBACK, or any other zone you list under ZONES.
+
+CONTINUE_FROM: slide=6
+  This slide starts with slide 6's VISUAL_1 in exactly the same place, so slides
+  6, 7, 8 can build one picture step by step. Options: visuals=all (every picture),
+  marks=all (also carry over its rings, lines and arrows).
+
+CALLBACK: slide=4, zone=top-right, stamp=cross_out
+  A small copy of slide 4's main picture in a corner (top-right, top-left,
+  bottom-right, bottom-left, or x=, y=, w=, h=), with a red X if stamp=cross_out.
+  Optional: click=N.
+
+PERSISTENT_ANCHOR: text="eu = well · trophe = nourishment", slides=17..18
+  The same as the header form, set from a slide. Without slides= it runs from this
+  slide to the end.
+
+SECTION_HUB: step=2
+  Insert a roadmap hub before this slide, highlighting stop 2 (step= is optional;
+  hubs count up on their own).
+
+
+3. CLICK ORDER
+--------------
+Add click=N to points, the bottom line, pictures, annotations and connectors:
+  POINTS:
+  - Coined by Truhaut, 1969 {click=1}
+  - Ecology plus toxicology {click=2}
+  CALLOUT: Same poison, bigger question {click=3}
+Things without a click number are on the slide from the start. Things sharing a
+number appear together. In LectureFlow's present mode each click (or arrow key)
+reveals the next number; in the PowerPoint export each becomes a plain "Appear"
+on click.
+
+
+4. MANIFEST ENTRIES
+-------------------
+{"slide": 4, "slot": 1, "src": "data:image/png;base64,..." or "https://...",
+ "remove_bg": false, "is_transparent": true,
+ "shape": "circle", "border": "5px white", "z_index": 3, "click": 2,
+ "label": "Levels of biological organization", "cite": "Principles of Ecotoxicology, p. xxi",
+ "source_url": "https://..."}
+
+Animated GIFs ("src": "https://.../diagram.gif" or a data:image/gif URL) stay
+animated in LectureFlow and in the PowerPoint file. A GIF is never cut out.
