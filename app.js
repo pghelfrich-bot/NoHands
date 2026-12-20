@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-20e';
+const APP_VERSION = '2026-12-20f';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -1482,6 +1482,12 @@ function cleanDeck(deck){
     // and takeaway/recap slides keep it (nothing gets written on those).
     if (s.type === 'content'){ s.noBg = true; s.theme = 'light'; }
     if (s.type !== 'content') continue;
+    // text blocks: only each point's heading stays, the rest is written in class
+    // (a quiz or wrap-up keeps its questions and points; a bare "01" keeps its body)
+    if ((s.blocks || []).length && !s.fromTakeaway){
+      s.blocks.forEach(b => { if (stripFill(b.headline || '').trim() && !/^\s*\d{1,3}[.)]?\s*$/.test(b.headline)) b.body = ''; });
+      s.texts = [];                       // labels on the pictures are written in too
+    }
     const style = contentLayout(s).annStyle;
     if (!['label', 'card', 'list'].includes(style)) continue;   // only figure-label styles; leave panels/tables/timelines
     const anns = s.annotations || [];
@@ -3977,10 +3983,13 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
     const st = g.stops[i];
     const r = g.horizontal ? 38 : 27;
     const here = hi != null && i === hi;
-    const fade = hi != null && i < hi ? 'opacity:.4;' : '';
+    // finished stops step back but stay readable (over a photo they also get a soft shadow)
+    const fade = hi != null && i < hi ? `opacity:${dark ? .68 : .5};` : '';
+    const halo = dark ? 'text-shadow:0 1px 3px rgba(0,0,0,.65);' : '';
     const circStyle = here
       ? `background:${pal.accent};border:2.5px solid ${pal.accent};color:#0b1220;`
-      : `border:2.5px solid ${pal.accent};color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:700;${fade}`;
+      : `border:2.5px solid ${pal.accent};color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:700;`
+        + (dark ? 'background:rgba(6,12,18,.55);' : '') + fade;
     const circ = el('div', 'serif', `position:absolute;z-index:6;left:${st.cx - r}px;top:${st.cy - r}px;
       width:${r * 2}px;height:${r * 2}px;border-radius:50%;
       display:flex;align-items:center;justify-content:center;
@@ -3996,9 +4005,9 @@ function renderRoadmap(root, slide, deck, pal, dark, opts){
     }
     const lbl = g.horizontal
       ? elMath('div', '', `position:absolute;z-index:6;left:${st.cx - 100}px;top:${st.cy + 58}px;width:200px;
-          text-align:center;font-size:18px;font-weight:600;line-height:1.3;${fade}`, a.text)
+          text-align:center;font-size:18px;font-weight:600;line-height:1.3;${fade}${halo}`, a.text)
       : elMath('div', '', `position:absolute;z-index:6;left:${st.cx + 50}px;top:${st.cy - 18}px;width:${g.twoCol ? 440 : 900}px;
-          font-size:${g.twoCol ? 25 : 21}px;font-weight:600;line-height:1.25;${fade}`, annDisplayText(a));
+          font-size:${g.twoCol ? 25 : 21}px;font-weight:600;line-height:1.25;${fade}${halo}`, annDisplayText(a));
     root.appendChild(editable(lbl, 'ann:' + a.id, opts));
   });
 }
@@ -4761,7 +4770,7 @@ function renderBlocks(root, slide, pal, dark, opts){
     const c = blockColors(b.accent, pal, dark);
     const rule = b.style === 'left-rule';
     const node = el('div', 'lf-block lf-block-' + b.style, `position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;`
-      + `z-index:48;text-align:${b.align};color:${c.ink};`
+      + `z-index:48;text-align:${b.align};color:${c.ink};` + (dark ? 'text-shadow:0 1px 3px rgba(0,0,0,.55);' : '')
       + (rule ? `border-left:3px solid ${c.acc};padding-left:16px;box-sizing:border-box;` + (b.h ? `min-height:${Math.round(b.h * 0.8)}px;` : '') : ''));
     node.dataset.sel = 'block:' + b.id;
     if (b.click) node.dataset.click = b.click;
@@ -9198,7 +9207,9 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden}
 body>.slide{position:fixed;top:50%;left:50%;display:none;transform-origin:center}
 body>.slide.on{display:block}
 #hud{position:fixed;bottom:10px;left:0;right:0;display:flex;justify-content:space-between;
-  padding:0 16px;font:12px ui-sans-serif,system-ui,sans-serif;color:#5c6c7e;z-index:99}
+  padding:0 16px;font:12px ui-sans-serif,system-ui,sans-serif;color:#9fb0c2;z-index:99;
+  opacity:0;transition:opacity .4s;pointer-events:none}
+#hud.show{opacity:1}
 </style></head><body>
 ${slidesHTML(deck)}
 <div id="hud"><span id="ctr"></span><span>← → / click to navigate · made with LectureFlow</span></div>
@@ -9215,7 +9226,10 @@ addEventListener('keydown',function(e){
   if(e.key==='ArrowLeft'||e.key==='PageUp')show(i-1);
   if(e.key==='Home')show(0); if(e.key==='End')show(S.length-1)});
 addEventListener('click',function(){show(i+1)});
-fit();show(0);
+var H=document.getElementById('hud'),ht;
+function hud(){H.classList.add('show');clearTimeout(ht);ht=setTimeout(function(){H.classList.remove('show')},1800)}
+addEventListener('mousemove',hud);
+fit();show(0);hud();
 <\/script></body></html>`;
 }
 
@@ -9824,7 +9838,7 @@ async function exportPPTX(opts = {}){
           T('NOW', g.horizontal
             ? { x: I(st.cx - 100), y: I(st.cy - r - 30), w: I(200), h: I(22), align: 'center', fontSize: 9, bold: true, charSpacing: 3, color: C(pal.accent2) }
             : { x: I(st.cx + 56), y: I(st.cy - r - 24), w: I(300), h: I(22), fontSize: 9, bold: true, charSpacing: 3, color: C(pal.accent2) });
-        const lblOpts = (hi != null && i < hi) ? { transparency: 55 } : {};
+        const lblOpts = (hi != null && i < hi) ? { transparency: dark ? 32 : 50 } : {};
         if (g.horizontal)
           T(a.text, { x: I(st.cx - 100), y: I(st.cy + 56), w: I(200), h: I(110), align: 'center', fontSize: 12.5, bold: true, ...lblOpts });
         else
@@ -12168,7 +12182,7 @@ function applyBundleSlide(s, m){
   if (s.type === 'roadmap') s.roadmapStops = (s.annotations || []).map(a => stripFill((a.full && a.full.trim()) || a.text));
   if (s.type === 'takeaway' && place === 'spatial-blocks' && m.blocks.length){
     // a quiz or wrap-up laid out in text blocks: placed like any bundle slide, keeping its dark look
-    s.type = 'content'; s.theme = 'dark';
+    s.type = 'content'; s.theme = 'dark'; s.fromTakeaway = true;
   }
   const numbered = s.type === 'takeaway' || NUMBERED_PLACEMENTS.includes(place) || (s.type === 'content' && s.layout === 'statement');
   if (s.type === 'roadmap' && visualOnly){
