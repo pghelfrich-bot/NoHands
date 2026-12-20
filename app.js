@@ -863,6 +863,17 @@ function migrateDeck(d){
     if (s.layout === undefined) s.layout = null;
     if (!Array.isArray(s.annotations)) s.annotations = [];
     if (!Array.isArray(s.images)) s.images = [];
+    // decks opened from a lecture bundle before these rules: title/takeaway slides keep
+    // their own arrangement, and text stays clear of the slide number
+    if (s.bundle && !s.bundleFix2){
+      s.bundleFix2 = true;
+      for (const k of ['headline', 'callout']){
+        const b = s.boxes[k];
+        if (!b) continue;
+        if (s.type === 'title' || s.type === 'takeaway' || s.type === 'section'){ delete b.x; delete b.y; delete b.w; }
+        else if (b.x != null && b.x < 80){ b.w = (b.w || 1100) - (80 - b.x); b.x = 80; }
+      }
+    }
   }
   if (d.fillIn && !d.boardNotes){
     // fill-in decks built before the board-notes layout: move their plain content
@@ -11712,7 +11723,7 @@ function applyBundleSlide(s, m){
   const box = (key, r, t) => {
     if (!r && !t) return;
     // keep text clear of the slide number in the corner
-    if (r && r.x < 60) r = { ...r, w: r.w - (60 - r.x), x: 60 };
+    if (r && r.x < 80) r = { ...r, w: r.w - (80 - r.x), x: 80 };
     s.boxes[key] = { ...(s.boxes[key] || {}), ...(r ? { x: r.x, y: r.y, w: r.w } : {}),
       ...(t ? { fs: t.fs } : {}), ...(t && t.weight ? { weight: t.weight } : {}), ...(t && t.italic ? { italic: true } : {}) };
   };
