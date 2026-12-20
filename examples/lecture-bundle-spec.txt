@@ -56,7 +56,13 @@ VISUAL_N options (on its ZONES line, or as fields of its manifest entry):
   border=4px white   crisp border: width, then a colour (white, black, navy, #hex)
   border=none     no border
   z_index=3       draw order: higher sits on top (an inset circle over a main photo's rim)
+                  (z=3 works too)
   click=2         appears on the 2nd click
+
+Pictures can also go in their own VISUALS: block, one line each:
+  VISUALS:
+    VISUAL_1: slot=1, shape=oval, border=white, x=4%, y=22%, w=28%, h=44%, z=1
+    VISUAL_2: slot=2, shape=cutout, border=none, x=36%, y=20%, w=25%, h=47%, z=2, click=1
 
 ANNOTATIONS:  (drawn on top of the slide; each item on its own line)
   - dashed-circle: in=VISUAL_1, x=30%, y=28%, w=34%, h=42%, click=1
@@ -65,7 +71,14 @@ ANNOTATIONS:  (drawn on top of the slide; each item on its own line)
   - dashed-line: from=VISUAL_1, to=VISUAL_2        (edge to edge)
   - bracket: x=2.5%, y=19%, w=1.6%, h=68%, side=left, label="Classical toxicology"
   - cross_out: on=VISUAL_2, click=3                (big X over that element)
-  Optional on any item: color=white | navy | #hex, width=4, click=N
+  Optional on any item: color=white | navy | accent | primary | #hex, width=4, click=N
+
+  The same marks written as key=value items also work:
+  - target=VISUAL_1, shape=dashed-circle, color=accent, cx=50%, cy=46%, r=44%, click=1
+      (cx, cy, r are percentages of the target zone)
+  - target=VISUAL_1, text="Sulfur-metal cage", x=50%, y=82%, click=2
+      a short text label, placed inside the target zone. Over a photo it gets a dark
+      tag with white text; over a diagram, a light card. It never runs off the slide.
 
 CONNECTORS:
   - curved-white-outline: from=VISUAL_1, to=VISUAL_2, click=2
@@ -73,6 +86,9 @@ CONNECTORS:
   - straight-arrow: from=VISUAL_1, to=VISUAL_3
   The arrow runs from the edge of one zone to the edge of the other.
   bend=left / right flips the curve; bend=30% sets how deep it bows; bend=0 is straight.
+  curve=up / down / left / right: the arrow leaves and lands on that side of each zone
+  and bows that way (a curve=up arrow never rises into the headline).
+  Key=value form: - from=VISUAL_2, to=VISUAL_3, style=curved-white-outline, curve=up, click=2
   Zones that can be named: VISUAL_N, LABEL_N, HEADLINE, POINTS, CALLOUT, ETYM,
   CALLBACK, or any other zone you list under ZONES.
 
@@ -80,15 +96,19 @@ CONTINUE_FROM: slide=6
   This slide starts with slide 6's VISUAL_1 in exactly the same place, so slides
   6, 7, 8 can build one picture step by step. Options: visuals=all (every picture),
   marks=all (also carry over its rings, lines and arrows).
+  If this slide's headline or question lands on the carried-over picture, it gets a
+  light card behind it and sits on top, so it stays readable.
 
 CALLBACK: slide=4, zone=top-right, stamp=cross_out
   A small copy of slide 4's main picture in a corner (top-right, top-left,
   bottom-right, bottom-left, or x=, y=, w=, h=), with a red X if stamp=cross_out.
-  Optional: click=N.
+  Optional: click=N. The headline is shortened so it stays clear of the thumbnail.
 
 PERSISTENT_ANCHOR: text="eu = well · trophe = nourishment", slides=17..18
   The same as the header form, set from a slide. Without slides= it runs from this
-  slide to the end.
+  slide to the end. The anchor is a small line above the headline (it takes the place
+  of the short accent bar); a headline set right at the top edge moves down a little
+  to make room.
 
 SECTION_HUB: step=2
   Insert a roadmap hub before this slide, highlighting stop 2 (step= is optional;
@@ -99,7 +119,7 @@ SECTION_HUB: step=2
 --------------
 Add click=N to points, the bottom line, pictures, annotations and connectors:
   POINTS:
-  - Coined by Truhaut, 1969 {click=1}
+  - Coined by Truhaut, 1969 {click=1}         (or: - Coined by Truhaut, 1969 | click=1)
   - Ecology plus toxicology {click=2}
   CALLOUT: Same poison, bigger question {click=3}
 Things without a click number are on the slide from the start. Things sharing a
