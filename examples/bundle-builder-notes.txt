@@ -1,0 +1,44 @@
+LECTURE BUNDLE: NOTES FOR THE BUILDER
+(Add these to the instructions of the chat that writes Lecture Bundles for LectureFlow.
+The full field reference is examples/lecture-bundle-spec.txt.)
+
+TEXT BLOCKS AND THE CLEAN SLIDES
+1. Make every block headline work on its own. The clean (no labels) version keeps only
+   the headline of each TEXT_BLOCK; the body is what the teacher writes in class.
+   Good: "Trace levels in biota", "Lead: 97%", "Al = 1.5 g/cm³".
+   Weak: a bare "97%" or "1969" (nobody knows what it refers to once the body is gone).
+   Exception: quiz and wrap-up slides keep their full text, so "01" plus a question is fine there.
+2. Keep headlines short (2 to 6 words) and in normal capitalisation. No ALL CAPS headings.
+3. Put the open writing space on the side next to a picture or diagram, so the teacher can
+   draw from the words onto the image.
+
+FILL-IN MODE
+4. Only text inside [[ ]] becomes a blank on the projector and handout versions. LectureFlow
+   never picks blanks itself. With "Mode: fill-in", bracket 1 to 3 key terms per content slide,
+   in block bodies or in a stat block's number: body="[[Rene Truhaut]] coins the term",
+   headline="[[97%]]". Never more than 4 per slide; each blank 1 to 8 words.
+
+SYMBOLS
+5. Use real symbols, not keyboard stand-ins: ≠ (not !=), → (not ->), ≥ ≤, g/cm³, O₂,
+   NO₃⁻, PO₄³⁻, Al³⁺, Hg²⁺. LaTeX in $...$ also works.
+
+PICTURES
+6. Wikimedia links: use the thumbnail at 960px (…/thumb/x/xy/File.jpg/960px-File.jpg).
+   Wikimedia refuses other widths such as 800px. LectureFlow repairs these, but correct links
+   load faster.
+7. Prefer Wikimedia or embedded data:image PNGs. Shop and news-site images (Etsy, some
+   university and agency pages) often block downloads.
+8. Don't set remove_bg on a pale subject (white protein ribbons, white objects): cut out onto a
+   light slide it disappears. Use shape=rect or oval instead.
+9. Every from= / to= / pointer_to= must name a VISUAL_N that has a manifest entry.
+
+LAYOUT
+10. Leave room above the headline when using PERSISTENT_ANCHOR: HEADLINE at y=7% or lower.
+11. Don't put a headline or question over a CONTINUE_FROM picture; keep it in an empty band.
+12. curve=up arrows need the pictures to start at y=20% or lower; curve=down arrows need some
+    space between the labels or blocks under the pictures and the CALLOUT line.
+13. Two arrows to the same picture: one curve=up, one curve=down, not both on the same side.
+14. A CALLBACK thumbnail sits in the top-right corner (about 12% of the slide wide); keep that
+    corner empty on that slide.
+15. Text labels on pictures (text="…"): 3 to 6 words, placed no further right than about 60%
+    of the picture's zone.
