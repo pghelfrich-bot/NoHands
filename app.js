@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-20f';
+const APP_VERSION = '2026-12-21a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -72,6 +72,7 @@ const IDB = (() => {
   return { get, set, del, keys };
 })();
 
+const WARM_WHITE = '#faf8f3';   // the plain ground for "photo on the first slide only"
 const PALETTES = {
   ocean:  { accent:'#38bdf8', accent2:'#5eead4', accentInk:'#0b7cae',
             darkSolid:'#0b1f2e', lightSolid:'#f7fafc',
@@ -3790,7 +3791,10 @@ function renderSlide(slide, deck, opts = {}){
   const dark = fth ? fth.dark : isDark(slide);
   const accLine = dark ? pal.accent : pal.accentInk;
   // a slide can opt out of the deck's HD background (clean, write-over slides)
-  const bg = (slide.noBg || fth) ? null : deck.background;
+  const slideIdx = opts.index != null ? opts.index : deck.slides.indexOf(slide);
+  // "photo on the first slide only": every later slide drops the photo for a plain warm-white (or theme-dark) ground
+  const bgOff = deck.bgFirstOnly && slideIdx > 0;
+  const bg = (slide.noBg || fth || bgOff) ? null : deck.background;
   // an explicit Dark/Light theme choice overrides the photo's auto-detected
   // brightness, so the Theme dropdown visibly controls text treatment over a
   // background (and lets you correct a mis-classified photo)
@@ -3802,14 +3806,15 @@ function renderSlide(slide, deck, opts = {}){
   root.classList.add('fv-' + fv);
   if (fth) root.classList.add('fv-projlook');
   root.dataset.fv = fv;
-  root.style.background = (slide.noBg || fth) && !dark ? '#ffffff' : (fth ? pal.darkSolid || pal.darkBg : (dark ? pal.darkBg : pal.lightBg));
+  root.style.background = (slide.noBg || fth) && !dark ? '#ffffff' : (fth ? pal.darkSolid || pal.darkBg
+    : (dark ? pal.darkBg : bgOff ? WARM_WHITE : pal.lightBg));
   root.style.setProperty('--lf-accent', cine ? pal.accent : accLine);
 
   if (bg && bg.src){
     // no colour wash — let the blurred HD photo show; text gets a legibility halo (.has-bg) instead
     const img = el('img', 'lf-bg');
     img.src = bg.src; img.alt = '';
-    const blurPx = (deck.bgSharpFirst && opts.index === 0) ? 0 : (bg.blur || 0);
+    const blurPx = ((deck.bgSharpFirst || deck.bgFirstOnly) && slideIdx === 0) ? 0 : (bg.blur || 0);
     img.style.filter = `blur(${blurPx}px)`;
     root.appendChild(img);
   }
@@ -7166,6 +7171,7 @@ function showBgCurrent(){
   $('#bg-open-bottom').checked = !!(state.deck && state.deck.bottomStyle === 'open');
   $('#bg-carry-roots').checked = !!(state.deck && state.deck.carryRoots);
   $('#bg-sharp-first').checked = !!(state.deck && state.deck.bgSharpFirst);
+  $('#bg-first-only').checked = !!(state.deck && state.deck.bgFirstOnly);
   $('#bg-motion').checked = !!(state.deck && state.deck.motion);
   $('#bg-arrows').value = (state.deck && state.deck.arrows) || 'none';
   const textScaleVal = (state.deck && state.deck.textScale) || 1;
@@ -9718,7 +9724,7 @@ async function exportPPTX(opts = {}){
   const bgData = (!projAll && bg && bg.src && bg.src.startsWith('data:'))
     ? await blurImageDataURL(bg.src, bg.blur || 0) : null;
   // sharp (unblurred) variant for the first slide, when that option is set
-  const bgDataSharp = (!projAll && deck.bgSharpFirst && bg && bg.src && bg.src.startsWith('data:')) ? bg.src : null;
+  const bgDataSharp = (!projAll && (deck.bgSharpFirst || deck.bgFirstOnly) && bg && bg.src && bg.src.startsWith('data:')) ? bg.src : null;
   // drawings go in as PNGs
   const drawPng = new Map();
   if (fv !== 'projector')
@@ -9727,17 +9733,16 @@ async function exportPPTX(opts = {}){
   // no colour wash — let the photo show; text colour follows the photo brightness
   // with a contrasting drop shadow for legibility
   const bgTextLight = !!(bgData && bg.dark);
-  const txtShadow = bgData
+  const txtShadowBg = bgData
     ? { type: 'outer', color: bgTextLight ? '000000' : 'FFFFFF', blur: 4, offset: 2, angle: 90, opacity: 0.6 }
     : undefined;
   const addBackground = (sl, idx) => {
-    const data = (deck.bgSharpFirst && idx === 0) ? bgDataSharp : bgData;
+    const data = ((deck.bgSharpFirst || deck.bgFirstOnly) && idx === 0) ? bgDataSharp : bgData;
     if (!data) return;
     sl.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5, sizing: { type: 'cover', w: 13.333, h: 7.5 } });
   };
-  const addFrame = (sl, dark) => {
+  const addFrame = (sl, dark, onBg = !!bgData) => {
     if (!deck.frame) return;
-    const onBg = !!bgData;
     sl.addShape('rect', { x: I(16), y: I(16), w: I(1280 - 32), h: I(720 - 32),
       fill: { type: 'none' },
       line: { color: (onBg || dark) ? 'FFFFFF' : '141C2C', width: 1.5,
@@ -9781,10 +9786,12 @@ async function exportPPTX(opts = {}){
         return orig(...args);
       };
     }
-    sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : pal.lightSolid) };
-    addBackground(sl, idx);
+    const bgHere = !!bgData && !(deck.bgFirstOnly && idx !== 0);
+    sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : (deck.bgFirstOnly && !bgHere ? WARM_WHITE : pal.lightSolid)) };
+    if (bgHere) addBackground(sl, idx);
+    const txtShadow = bgHere ? txtShadowBg : undefined;
     let ink = dark ? 'EDF3F9' : '17252F';
-    if (bgData) ink = bgTextLight ? 'F4F8FB' : '16222C';
+    if (bgHere) ink = bgTextLight ? 'F4F8FB' : '16222C';
     const acc = C(dark ? pal.accent : pal.accentInk);
     const accBar = C(pal.accent);
 
@@ -10327,7 +10334,7 @@ async function exportPPTX(opts = {}){
     if (attrs.length)
       sl.addText('Photo: ' + [...new Set(attrs)].join(' · '), { x: I(84), y: I(footY), w: I(1000), h: I(24), fontSize: 7.5, color: dark ? '7E8FA0' : '8A98A6' });
     if (s.notes) sl.addNotes(s.notes);
-    addFrame(sl, dark);
+    addFrame(sl, dark, bgHere);
     } // end revStep inner loop (cinematic reveal)
   } // end deck.slides for-of
 
@@ -10336,7 +10343,7 @@ async function exportPPTX(opts = {}){
   if (attrs.length){
     const sl = p.addSlide();
     sl.background = { color: C(pal.darkSolid) };
-    addBackground(sl, -1);
+    if (!deck.bgFirstOnly) addBackground(sl, -1);
     sl.addShape('rect', { x: I(96), y: I(74), w: I(54), h: I(5), fill: { color: C(pal.accent) } });
     sl.addText('Image credits', { x: I(96), y: I(88), w: I(800), h: I(70), fontFace: SERIF, fontSize: 28, bold: true, color: 'EDF3F9' });
     sl.addText(attrs.map(a => `Slide ${a.slide} — ${a.author} · ${a.sourceName} · ${a.license}${a.pageUrl ? ' · ' + a.pageUrl : ''}`).join('\n'),
@@ -14284,6 +14291,12 @@ function wireUI(){
     if (!guardDeck()) return;
     checkpoint();
     state.deck.frame = $('#bg-frame').checked;
+    refreshAll();
+  });
+  $('#bg-first-only').addEventListener('change', () => {
+    if (!guardDeck()) return;
+    checkpoint();
+    state.deck.bgFirstOnly = $('#bg-first-only').checked;
     refreshAll();
   });
   $('#bg-sharp-first').addEventListener('change', () => {
