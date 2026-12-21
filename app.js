@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-21a';
+const APP_VERSION = '2026-12-21b';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -183,6 +183,8 @@ const SLIDE_CSS = `
 .slide .lf-arrow-hit{stroke:transparent;stroke-width:18;pointer-events:stroke;cursor:grab}
 .slide .lf-arrow-end{fill:#38bdf8;stroke:#fff;stroke-width:1.5;pointer-events:auto;cursor:pointer}
 .slide .lf-arrow-line.selected{filter:drop-shadow(0 0 3px #38bdf8)}
+.slide .lf-mark-hit{fill:none;stroke:transparent;stroke-width:18;pointer-events:stroke;cursor:pointer}
+.slide .lf-mark.selected{filter:drop-shadow(0 0 2px #38bdf8) drop-shadow(0 0 4px #38bdf8)}
 .slide .lf-arrow-bend{fill:#fbbf24}
 .slide .lf-story{filter:drop-shadow(0 4px 6px rgba(0,0,0,.35))}
 /* highlight rings: an outlined oval drawing the eye to one feature */
@@ -3836,7 +3838,7 @@ function renderSlide(slide, deck, opts = {}){
   }
   renderRings(root, slide, opts);
   renderArrows(root, slide, deck, opts);
-  renderMarks(root, slide);
+  renderMarks(root, slide, opts);
   renderBlocks(root, slide, pal, dark, opts);
   renderAnchor(root, slide, deck, pal, dark);
   if (slide.calloutClick){
@@ -4773,10 +4775,12 @@ function drawConnectors(root, slide, color){
 function renderBlocks(root, slide, pal, dark, opts){
   for (const b of slide.blocks || []){
     const c = blockColors(b.accent, pal, dark);
+    if (b.color) c.ink = b.color;
     const rule = b.style === 'left-rule';
     const node = el('div', 'lf-block lf-block-' + b.style, `position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;`
       + `z-index:48;text-align:${b.align};color:${c.ink};` + (dark ? 'text-shadow:0 1px 3px rgba(0,0,0,.55);' : '')
-      + (rule ? `border-left:3px solid ${c.acc};padding-left:16px;box-sizing:border-box;` + (b.h ? `min-height:${Math.round(b.h * 0.8)}px;` : '') : ''));
+      + (rule ? `border-left:3px solid ${c.acc};padding-left:16px;box-sizing:border-box;` + (b.h ? `min-height:${Math.round(b.h * 0.8)}px;` : '') : '')
+      + (b.bg ? `background-color:${b.bg};padding:8px 12px;border-radius:8px;` : ''));
     node.dataset.sel = 'block:' + b.id;
     if (b.click) node.dataset.click = b.click;
     if (b.headline){
@@ -4793,12 +4797,14 @@ function renderBlocks(root, slide, pal, dark, opts){
         setMathContent(rest, sm[2] || '');
         h.append(num, rest);
       } else setMathContent(h, b.headline);
+      if (opts && opts.editor){ h.dataset.edit = 'blockh:' + b.id; h.dataset.editable = '1'; }
       node.appendChild(h);
     }
     if (b.body){
       const bd = el('div', 'lf-block-b', `font-size:${b.bfs}px;font-weight:400;line-height:1.3;`
         + `margin-top:${b.style === 'stat' ? 4 : 6}px;color:${b.style === 'stat' || b.style === 'strike' ? c.muted : c.ink};`);
       setMathContent(bd, b.body);
+      if (opts && opts.editor){ bd.dataset.edit = 'blockb:' + b.id; bd.dataset.editable = '1'; }
       node.appendChild(bd);
     }
     root.appendChild(node);
@@ -4809,7 +4815,9 @@ function renderBlocks(root, slide, pal, dark, opts){
       svg.setAttribute('class', 'lf-mark lf-leader');
       svg.setAttribute('viewBox', `0 0 ${BUNDLE_W} ${BUNDLE_H}`);
       svg.innerHTML = `<line x1="${L.x1}" y1="${L.y1}" x2="${L.x2}" y2="${L.y2}" stroke="${col}" stroke-width="2" stroke-linecap="round"/>`
-        + `<circle cx="${L.x2}" cy="${L.y2}" r="5" fill="${col}" stroke="${dark ? '#0b1620' : '#ffffff'}" stroke-width="1.5"/>`;
+        + `<circle cx="${L.x2}" cy="${L.y2}" r="5" fill="${col}" stroke="${dark ? '#0b1620' : '#ffffff'}" stroke-width="1.5"/>`
+        + (opts && opts.editor ? `<line class="lf-mark-hit" x1="${L.x1}" y1="${L.y1}" x2="${L.x2}" y2="${L.y2}"/>` : '');
+      if (opts && opts.editor) svg.dataset.sel = 'leader:' + b.id;
       if (b.click) svg.dataset.click = b.click;
       root.appendChild(svg);
     }
@@ -4976,7 +4984,7 @@ function renderRings(root, slide, opts){
 
 /* Lecture-bundle marks drawn over the slide: dashed or solid lines, brackets, and a
    big X that crosses something out. Each is its own layer so it can appear on a click. */
-function renderMarks(root, slide){
+function renderMarks(root, slide, opts = {}){
   for (const mk of slide.marks || []){
     const col = mk.color || '#ffffff', w = mk.width || 3;
     let body = '';
@@ -5005,9 +5013,13 @@ function renderMarks(root, slide){
       }
     }
     if (!body) continue;
+    // editor: an invisible wide stroke over the same shape makes it clickable (select, Delete)
+    if (opts.editor) body += body.replace(/<text[\s\S]*?<\/text>/g, '').replace(/stroke="[^"]*"/g, '').replace(/stroke-width="[^"]*"/g, '').replace(/stroke-dasharray="[^"]*"/g, '')
+      .replace(/<(line|path)\b/g, '<$1 class="lf-mark-hit"');
     const svg = svgEl(body, 'lf-mark');
     svg.style.zIndex = 46;
     svg.style.pointerEvents = 'none';
+    if (opts.editor && mk.id) svg.dataset.sel = 'mark:' + mk.id;
     if (mk.click) svg.dataset.click = mk.click;
     root.appendChild(svg);
   }
@@ -5163,6 +5175,18 @@ function selInfo(slide, sel){
     const obj = (slide.arrows || []).find(x => x.id === sel.slice(6));
     return obj && { type: 'arrow', obj, isArrow: true };
   }
+  if (sel.startsWith('block:')){
+    const obj = (slide.blocks || []).find(x => x.id === sel.slice(6));
+    return obj && { type: 'block', obj, isText: true };
+  }
+  if (sel.startsWith('mark:')){
+    const obj = (slide.marks || []).find(x => x.id === sel.slice(5));
+    return obj && { type: 'mark', obj, isMark: true };
+  }
+  if (sel.startsWith('leader:')){
+    const obj = (slide.blocks || []).find(x => x.id === sel.slice(7));
+    return obj && obj.pointer && { type: 'leader', obj, isMark: true };
+  }
   if (sel.startsWith('box:')){
     slide.boxes = slide.boxes || {};
     const key = sel.slice(4);
@@ -5183,7 +5207,8 @@ function addHandles(node){
 }
 
 function applySelection(root){
-  root.querySelectorAll('.lf-box.selected,.lf-img.selected,.lf-ring.selected,.group-sel').forEach(n => {
+  root.querySelectorAll('.lf-mark.selected').forEach(n => n.classList.remove('selected'));
+  root.querySelectorAll('.lf-box.selected,.lf-block.selected,.lf-img.selected,.lf-ring.selected,.group-sel').forEach(n => {
     n.classList.remove('selected', 'group-sel');
     n.querySelectorAll('.lf-h').forEach(h => h.remove());
   });
@@ -5213,6 +5238,8 @@ function applySelection(root){
         // arrows highlight their visible line; their endpoint dots are the handles
         const ln = root.querySelector(`.lf-arrow-line[data-arid="${info.obj.id}"]`);
         if (ln) ln.classList.add('selected');
+      } else if (info && info.isMark){
+        selNode.classList.add('selected');   // lines and pointers: highlight only; Delete removes them
       } else {
         selNode.classList.add('selected');
         addHandles(selNode);
@@ -5463,7 +5490,7 @@ function wireSlideEditing(root, slide){
     }
     setSel(node.dataset.sel);
     const info = selInfo(slide, node.dataset.sel);
-    if (info) startMove(e, node, slide, info, root, accLine);
+    if (info && !info.isMark) startMove(e, node, slide, info, root, accLine);
   });
 
   // double-click any editable text to edit in place
@@ -5599,7 +5626,7 @@ function startMove(e, node, slide, info, root, accLine){
   const up = () => {
     node.removeEventListener('pointermove', move);
     node.removeEventListener('pointerup', up);
-    if (moved) commitChange();
+    if (moved){ commitChange(); if (info.type === 'block' && info.obj.pointer) renderEditor(); }
     else if (info.isFig){ seedQueryFromText(slide.figure || slide.headline || ''); lastAutoQuery = null; runImageSearch(); }
   };
   node.addEventListener('pointermove', move);
@@ -5612,6 +5639,7 @@ function startResize(e, dir, node, slide, info, root, accLine){
   const sx = e.clientX, sy = e.clientY;
   const x0 = node.offsetLeft, y0 = node.offsetTop, w0 = node.offsetWidth, h0 = node.offsetHeight;
   const fs0 = parseFloat(getComputedStyle(node).fontSize) || 20;
+  const blk0 = info.type === 'block' ? { hfs: info.obj.hfs, bfs: info.obj.bfs } : {};
   const ratio = w0 / Math.max(1, h0);
   node.setPointerCapture(e.pointerId);
   const move = ev => {
@@ -5632,7 +5660,11 @@ function startResize(e, dir, node, slide, info, root, accLine){
       node.style.left = patch.x + 'px'; node.style.top = patch.y + 'px'; node.style.width = patch.w + 'px';
       node.style.maxWidth = 'none'; // let user override CSS max-width on chips
       // vertical / corner drags rescale the text
-      if (dir.includes('n') || dir.includes('s')){
+      if ((dir.includes('n') || dir.includes('s')) && info.type === 'block'){
+        const f = nh / h0;
+        if (blk0.hfs){ patch.hfs = clamp(Math.round(blk0.hfs * f), 8, 200); const hn = node.querySelector('.lf-block-h'); if (hn) hn.style.fontSize = patch.hfs + 'px'; }
+        if (blk0.bfs){ patch.bfs = clamp(Math.round(blk0.bfs * f), 8, 200); const bn = node.querySelector('.lf-block-b'); if (bn) bn.style.fontSize = patch.bfs + 'px'; }
+      } else if (dir.includes('n') || dir.includes('s')){
         const nfs = clamp(Math.round(fs0 * nh / h0), 8, 200);
         node.style.fontSize = nfs + 'px';
         patch.fs = nfs;
@@ -5645,6 +5677,7 @@ function startResize(e, dir, node, slide, info, root, accLine){
     node.removeEventListener('pointermove', move);
     node.removeEventListener('pointerup', up);
     commitChange();
+    if (info.type === 'block'){ if (h0) info.obj.h = Math.round(node.offsetHeight); renderEditor(); }
   };
   node.addEventListener('pointermove', move);
   node.addEventListener('pointerup', up);
@@ -5809,7 +5842,14 @@ function applyEdit(slide, key, val){
   else if (key === 'say')       slide.say = val.replace(/^\(\s*|\s*\)$/g, '');
   else if (key === 'presenter') state.deck.presenter = val;
   else if (key === 'date')      state.deck.date = val;
-  else if (key.startsWith('text:')){
+  else if (key.startsWith('blockh:') || key.startsWith('blockb:')){
+    const b = (slide.blocks || []).find(x => x.id === key.slice(7));
+    if (b){
+      const head = key.startsWith('blockh:');
+      // a step numeral and its text are separate spans on screen: keep the space between them
+      b[head ? 'headline' : 'body'] = head && b.style === 'step' ? val.replace(/^(\d{1,3})(?=[A-Za-z])/, '$1 ') : val;
+    }
+  } else if (key.startsWith('text:')){
     const t = (slide.texts || []).find(x => x.id === key.slice(5));
     if (t) t.text = val;
   } else if (key.startsWith('overlay:')){
@@ -5842,6 +5882,9 @@ function deleteOne(s, sel){
   else if (info.type === 'overlay') state.deck.overlays = (state.deck.overlays || []).filter(o => ('overlay:' + o.id) !== sel);
   else if (info.type === 'arrow') s.arrows = (s.arrows || []).filter(a => ('arrow:' + a.id) !== sel);
   else if (info.type === 'ring')  s.rings = (s.rings || []).filter(r => ('ring:' + r.id) !== sel);
+  else if (info.type === 'block') s.blocks = (s.blocks || []).filter(b => ('block:' + b.id) !== sel);
+  else if (info.type === 'mark')  s.marks = (s.marks || []).filter(m => ('mark:' + m.id) !== sel);
+  else if (info.type === 'leader') info.obj.pointer = null;
   else if (info.type === 'box')  { s.boxes[info.key] = s.boxes[info.key] || {}; s.boxes[info.key].hidden = true; }
 }
 
@@ -10278,6 +10321,7 @@ async function exportPPTX(opts = {}){
     (s.blocks || []).forEach(b => {
       curClick = b.click || null;
       const c = blockColors(b.accent, pal, dark);
+      if (b.color) c.ink = b.color;
       const rule = b.style === 'left-rule', pad = rule ? 16 : 0;
       const runsOf = (text, o) => hasFill(text)
         ? fillRuns(mathToPlainText(text), fv, dark).map(r => ({ text: r.text, options: { ...o, ...(r.options || {}) } }))
