@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-21b';
+const APP_VERSION = '2026-12-22a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -906,6 +906,7 @@ function migrateDeck(d){
     if (lay === 'cinematic' && !(im.x === 0 && im.y === 0 && im.w === 1280)) Object.assign(im, { x: 0, y: 0, w: 1280, h: 720 });
     else if (lay !== 'cinematic' && inSpot) Object.assign(im, fitRect(im.w, im.h, contentLayout(s).figZones[0]));
   }
+  d.slides.forEach(flowBlocks);      // decks saved before the text-block typography
   if (d.background === undefined) d.background = null;
   if (!d.frame) d.frame = false;
   if (!d.motion) d.motion = false;
@@ -4769,40 +4770,67 @@ function drawConnectors(root, slide, color){
 }
 
 /* TEXT_BLOCKS from a lecture bundle: text set straight on the slide in its own box
-   (no cards). open: bold headline + body. left-rule: a thin accent rule down the left.
+   (no cards). open: bold headline + body. left-rule: the same, kept for older bundles (no rule is drawn).
    stat: a big number or phrase over a short label. step: "01" numerals in the accent.
    strike: a crossed-out headline in muted ink. Optional leader line to a picture. */
+const BLOCK_STEP_RE = /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/;
+const BLOCK_NUM_RE = /((?<![A-Za-z\d.,])\d+(?:[.,]\d+)*%?)/;   // not the 3 in cm3
+const BLOCK_NUM_K = 1.4;                    // how much bigger a key number is than its heading
+const isExampleBlock = b => b.style !== 'stat' && b.style !== 'step' && /^\s*examples?\s*:?\s*$/i.test(b.headline || '');
+const blockBodyInk = dark => dark ? '#b4c3d2' : '#46555f';
+/* "01" alone over its text (a quiz question): the numeral hangs beside the text */
+const isBareStep = b => b.style === 'step' && !!b.body && /^\s*\d{1,3}[.)]?\s*$/.test(b.headline || '');
+const blockStepCol = b => Math.round(b.hfs * 1.55);   // the numeral's column
+/* a heading's words: a step's numeral hangs to the left, a stat's numbers are larger and in colour */
+function fillBlockHead(h, b, c){
+  const sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline);
+  h.textContent = ''; delete h.dataset.mathRaw;
+  h.style.display = sm && sm[2] ? 'flex' : ''; h.style.alignItems = sm ? 'baseline' : '';
+  if (sm){
+    const num = el('span', 'lf-block-num', `color:${c.acc};font-size:1.35em;line-height:1;font-weight:400;flex:none;display:inline-block;${sm[2] || isBareStep(b) ? `width:${blockStepCol(b)}px;` : ''}`);
+    num.textContent = String(+sm[1]) + (sm[2] ? ' ' : '');
+    h.appendChild(num);
+    if (sm[2]){ const rest = el('span', ''); setMathContent(rest, sm[2]); h.appendChild(rest); }
+  } else if (b.style === 'stat' && BLOCK_NUM_RE.test(b.headline) && !hasFill(b.headline) && !b.headline.includes('$')){
+    b.headline.split(BLOCK_NUM_RE).forEach((t, i) => {
+      if (!t) return;
+      const n = el('span', '', i % 2 ? `color:${c.acc};` + (b.flowed ? `font-size:${BLOCK_NUM_K}em;line-height:1;` : '') : '');
+      n.textContent = t; h.appendChild(n);
+    });
+  } else setMathContent(h, b.headline);
+}
 function renderBlocks(root, slide, pal, dark, opts){
+  const muted = blockBodyInk(dark);
   for (const b of slide.blocks || []){
     const c = blockColors(b.accent, pal, dark);
+    if (b.style === 'stat' && b.flowed) c.acc = blockColors('ochre', pal, dark).acc;
+    if (b.style === 'step') c.acc = blockColors('ochre', pal, dark).acc;
     if (b.color) c.ink = b.color;
-    const rule = b.style === 'left-rule';
+    const ex = isExampleBlock(b);
     const node = el('div', 'lf-block lf-block-' + b.style, `position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;`
       + `z-index:48;text-align:${b.align};color:${c.ink};` + (dark ? 'text-shadow:0 1px 3px rgba(0,0,0,.55);' : '')
-      + (rule ? `border-left:3px solid ${c.acc};padding-left:16px;box-sizing:border-box;` + (b.h ? `min-height:${Math.round(b.h * 0.8)}px;` : '') : '')
+      + (ex ? `font-size:${b.bfs}px;line-height:1.32;font-style:italic;color:${b.color || muted};` : '')
       + (b.bg ? `background-color:${b.bg};padding:8px 12px;border-radius:8px;` : ''));
+    if (ex) node.classList.add('serif');
+    const bare = isBareStep(b);
+    if (bare){ node.style.display = 'flex'; node.style.alignItems = 'baseline'; }
+    node.style.textWrap = 'pretty';           // no single word left alone on a last line
     node.dataset.sel = 'block:' + b.id;
     if (b.click) node.dataset.click = b.click;
     if (b.headline){
-      const h = el('div', 'lf-block-h', `font-size:${b.hfs}px;font-weight:${b.style === 'stat' ? 800 : 700};`
-        + `line-height:${b.style === 'stat' ? 1.02 : 1.16};`
-        + (b.style === 'stat' ? `letter-spacing:-.01em;color:${c.acc};` : '')
-        + (b.style === 'open' ? `color:${c.acc};` : '')
+      const h = el(ex ? 'span' : 'div', 'lf-block-h' + (ex ? '' : ' serif'), ex ? `font-size:${b.bfs}px;`
+        : `font-size:${b.hfs}px;font-weight:${b.style === 'step' && !b.body ? 400 : 700};line-height:${b.style === 'stat' ? 1.08 : b.style === 'step' ? 1.2 : 1.14};`
+        + (b.style === 'stat' && !BLOCK_NUM_RE.test(b.headline) ? `color:${b.color || c.acc};` : '')
         + (b.style === 'strike' ? `color:${c.muted};text-decoration:line-through;text-decoration-thickness:2px;` : ''));
-      const sm = b.style === 'step' && /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/.exec(b.headline);
-      if (sm){
-        const num = el('span', 'lf-block-num', `color:${c.acc};font-weight:800;margin-right:.45em;`);
-        num.textContent = sm[1];
-        const rest = el('span', '');
-        setMathContent(rest, sm[2] || '');
-        h.append(num, rest);
-      } else setMathContent(h, b.headline);
+      if (ex) setMathContent(h, b.headline.replace(/\s*:\s*$/, '')); else fillBlockHead(h, b, c);
       if (opts && opts.editor){ h.dataset.edit = 'blockh:' + b.id; h.dataset.editable = '1'; }
       node.appendChild(h);
+      if (ex) node.appendChild(document.createTextNode(': '));
     }
     if (b.body){
-      const bd = el('div', 'lf-block-b', `font-size:${b.bfs}px;font-weight:400;line-height:1.3;`
-        + `margin-top:${b.style === 'stat' ? 4 : 6}px;color:${b.style === 'stat' || b.style === 'strike' ? c.muted : c.ink};`);
+      const sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline || '');
+      const bd = el(ex ? 'span' : 'div', 'lf-block-b', `font-size:${b.bfs}px;` + (ex ? '' : `font-weight:400;line-height:1.32;${bare ? '' : 'margin-top:3px;'}`
+        + (sm && sm[2] ? `margin-left:${blockStepCol(b)}px;` : '') + `color:${b.color || (bare ? c.ink : muted)};`));
       setMathContent(bd, b.body);
       if (opts && opts.editor){ bd.dataset.edit = 'blockb:' + b.id; bd.dataset.editable = '1'; }
       node.appendChild(bd);
@@ -5522,7 +5550,11 @@ function wireSlideEditing(root, slide){
     const val = ed.textContent.trim();
     applyEdit(slide, ed.dataset.edit, val);
     ed.contentEditable = 'false';
-    setMathContent(ed, val);
+    const eb = /^blockh:/.test(ed.dataset.edit) && (slide.blocks || []).find(x => x.id === ed.dataset.edit.slice(7));
+    if (eb && !isExampleBlock(eb)){
+      const c = blockColors(eb.style === 'step' || eb.flowed ? 'ochre' : eb.accent, pal, isDark(slide));
+      fillBlockHead(ed, eb, c);
+    } else setMathContent(ed, val);
     drawConnectors(root, slide, arrowColor(state.deck));
     updateAnchorHandle(root, slide);
     refreshRailThumb(state.cur);
@@ -9995,7 +10027,8 @@ async function exportPPTX(opts = {}){
           w: hbo.w || L.headline.w, fs: hbo.fs ? hbo.fs / TS : L.headline.fs };
         if (!s.anchor) rule(HB.x, Math.max(deck.frame ? 22 : 6, HB.y - 14), 54);
         T(s.headline || '', { x: I(HB.x), y: I(HB.y), w: I(HB.w), h: I(110),
-          fontFace: SERIF, fontSize: pt(HB.fs * TS), bold: true, valign: 'top', align: boxAlign('headline'), ...colorOpts(hbo) });
+          fontFace: SERIF, fontSize: pt(HB.fs * TS), bold: true, valign: 'top', align: boxAlign('headline'),
+          ...((s.blocks || []).length ? { margin: 0 } : {}), ...colorOpts(hbo) });
         // roots (small, left) and pronunciation (centred) under the headline
         const below = HB.y + HB.fs * TS * 1.22 + 2;
         const rootsTxt = effRoots(s, deck);
@@ -10163,9 +10196,16 @@ async function exportPPTX(opts = {}){
             const cb = boxObj('callout');
             const cx = cb.x != null ? cb.x : L.callout.x, cy = cb.y != null ? cb.y : L.callout.y, cw = cb.w != null ? cb.w : L.callout.w;
             const cfs = cb.fs ? cb.fs : (L.callout.fs || 18) * TS;
+            if (L.callout.board){
+              // the same thin line above the words as on screen
+              sl.addShape('rect', { x: I(cx), y: I(cy), w: I(cw), h: I(3), fill: { color: accBar } });
+              T(s.callout, { x: I(cx), y: I(cy + 17), w: I(cw), h: I(Math.max(40, cfs * 1.6)), valign: 'top', margin: 0, italic: !!cb.italic,
+                bold: cb.weight ? cb.weight >= 600 : true, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
+            } else {
             sl.addShape('rect', { x: I(cx), y: I(cy), w: I(4), h: I(Math.max(40, cfs * 1.6)), fill: { color: accBar } });
-            T(s.callout, { x: I(cx + 12), y: I(cy), w: I(cw - 16), h: I(Math.max(40, cfs * 1.6)), valign: 'top', italic: cb.italic != null ? !!cb.italic : !L.callout.board,
-              bold: cb.weight ? cb.weight >= 600 : !!L.callout.board, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
+            T(s.callout, { x: I(cx + 12), y: I(cy), w: I(cw - 16), h: I(Math.max(40, cfs * 1.6)), valign: 'top', italic: cb.italic != null ? !!cb.italic : true,
+              bold: cb.weight ? cb.weight >= 600 : false, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
+            }
           }
         }
       }
@@ -10297,7 +10337,7 @@ async function exportPPTX(opts = {}){
     if (s.anchor){
       const ap = anchorPos(s);
       T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(760), h: I(26), fontSize: 10, bold: true, italic: true,
-        color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), valign: 'top', shadow: undefined });
+        color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), valign: 'top', shadow: undefined, ...((s.blocks || []).length ? { margin: 0 } : {}) });
     }
 
     // free-floating text boxes (over the pictures, as in the editor)
@@ -10316,34 +10356,44 @@ async function exportPPTX(opts = {}){
     });
     curClick = null;
 
-    // TEXT_BLOCKS: one text box each (headline + body as two paragraphs), a thin rule for
-    // left-rule blocks, and a leader line with a dot for pointer_to
+    // TEXT_BLOCKS: one text box each (heading + explanation as two paragraphs), a step's
+    // numeral in its own box, and a leader line with a dot for pointer_to
     (s.blocks || []).forEach(b => {
       curClick = b.click || null;
-      const c = blockColors(b.accent, pal, dark);
+      const ptB = (px, serif) => b.flowed ? Math.max(8, Math.round(px * (serif ? 0.64 : 0.7))) : pt(px);   // near screen size: the column was measured to fit
+      const c = blockColors(b.accent, pal, dark), ex = isExampleBlock(b);
+      if (b.style === 'step' || (b.style === 'stat' && b.flowed)) c.acc = blockColors('ochre', pal, dark).acc;
       if (b.color) c.ink = b.color;
-      const rule = b.style === 'left-rule', pad = rule ? 16 : 0;
+      const bodyInk = b.color || blockBodyInk(dark);
       const runsOf = (text, o) => hasFill(text)
         ? fillRuns(mathToPlainText(text), fv, dark).map(r => ({ text: r.text, options: { ...o, ...(r.options || {}) } }))
-        : [{ text: mathToPlainText(text), options: o }];
-      const hOpts = { fontSize: pt(b.hfs), bold: true, color: C(b.style === 'stat' || b.style === 'open' ? c.acc : b.style === 'strike' ? c.muted : c.ink),
+        : [{ text: mathToPlainText(text), options: { ...o } }];
+      const hOpts = { fontFace: SERIF, fontSize: ptB(b.hfs, true), bold: b.style !== 'step' || !!b.body,
+        color: C(b.style === 'stat' && !BLOCK_NUM_RE.test(b.headline) ? (b.color || c.acc) : b.style === 'strike' ? c.muted : c.ink),
         ...(b.style === 'strike' ? { strike: 'sngStrike' } : {}) };
-      const runs = [];
-      if (b.headline){
-        const sm = b.style === 'step' && /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/.exec(b.headline);
-        if (sm){ runs.push({ text: sm[1] + (sm[2] ? '  ' : ''), options: { ...hOpts, color: C(c.acc) } }); if (sm[2]) runs.push(...runsOf(sm[2], hOpts)); }
-        else runs.push(...runsOf(b.headline, hOpts));
-        if (b.body) runs[runs.length - 1].options = { ...runs[runs.length - 1].options, breakLine: true };
+      const bOpts = { fontFace: ex ? SERIF : SANS, fontSize: ptB(b.bfs, ex), bold: false, italic: ex, color: C(isBareStep(b) ? c.ink : bodyInk) };
+      const runs = [], sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline || '');
+      const pad = sm && (sm[2] || isBareStep(b)) ? blockStepCol(b) : 0;
+      if (ex){
+        runs.push(...runsOf(b.headline.replace(/\s*:\s*$/, '') + ': ', bOpts));
+      } else if (b.headline){
+        if (sm){
+          const num = { text: String(+sm[1]), options: { ...hOpts, bold: false, fontSize: ptB(b.hfs * 1.35, true), color: C(c.acc) } };
+          if (pad){
+            sl.addText([num], { x: I(b.x), y: I(b.y - b.hfs * 0.3), w: I(pad), h: I(b.hfs * 1.7), align: 'left', valign: 'top', margin: 0, shadow: undefined });
+            if (sm[2]) runs.push(...runsOf(sm[2], hOpts));
+          } else runs.push(num);
+        } else if (b.style === 'stat' && !hasFill(b.headline) && !b.headline.includes('$')){
+          b.headline.split(BLOCK_NUM_RE).forEach((t, i) => { if (t) runs.push({ text: t, options: i % 2
+            ? { ...hOpts, color: C(c.acc), fontSize: ptB(b.hfs * (b.flowed ? BLOCK_NUM_K : 1), true) } : { ...hOpts } }); });
+        } else runs.push(...runsOf(b.headline, hOpts));
+        if (b.body && runs.length) runs[runs.length - 1].options = { ...runs[runs.length - 1].options, breakLine: true };
       }
-      if (b.body) runs.push(...runsOf(b.body, { fontSize: pt(b.bfs), bold: false,
-        color: C(b.style === 'stat' || b.style === 'strike' ? c.muted : c.ink) }));
+      if (b.body) runs.push(...runsOf(b.body, bOpts));
       // height: the block's own box, or enough for its lines
-      const lines = (t, fs) => Math.max(1, Math.ceil(stripFill(t || '').length * fs * 0.52 / Math.max(40, b.w - pad)));
-      const need = (b.headline ? lines(b.headline, b.hfs) * b.hfs * 1.2 : 0) + (b.body ? lines(b.body, b.bfs) * b.bfs * 1.35 + 6 : 0) + 8;
-      const h = Math.max(b.h || 0, need);
-      if (rule) sl.addShape('line', { x: I(b.x), y: I(b.y), w: 0, h: I(Math.max(need, (b.h || need) * 0.8)), line: { color: C(c.acc), width: 2.25 } });
+      const h = Math.max(b.h || 0, blockTextH({ ...b, w: b.w - pad }) + 8);
       if (runs.length) sl.addText(runs, { x: I(b.x + pad), y: I(b.y), w: I(b.w - pad), h: I(h), fontFace: SANS,
-        align: b.align, valign: 'top', margin: 0, paraSpaceAfter: 3, shadow: undefined });
+        align: s.type === 'title' ? 'left' : b.align, valign: 'top', margin: 0, paraSpaceAfter: 3, shadow: undefined });
       const L = blockPointerLine(b);
       if (L){
         const col = C(/ochre|accent|gold/.test(b.accent) ? c.acc : c.ink);
@@ -12450,9 +12500,9 @@ function bundleBlock(b, s){
 }
 /* about how tall a block's text runs (its box may be taller than the words) */
 function blockTextH(b){
-  const pad = b.style === 'left-rule' ? 16 : 0;
+  const pad = 0;
   const lines = (t, fs) => t ? Math.max(1, Math.ceil(stripFill(t).length * fs * 0.52 / Math.max(40, b.w - pad))) : 0;
-  return Math.round(lines(b.headline, b.hfs) * b.hfs * (b.style === 'stat' ? 1.05 : 1.16) + (b.body ? lines(b.body, b.bfs) * b.bfs * 1.3 + 6 : 0));
+  return Math.round(lines(b.headline, b.hfs) * b.hfs * (b.style === 'stat' ? 1.1 : 1.16) + (b.body ? lines(b.body, b.bfs) * b.bfs * 1.32 + 6 : 0));
 }
 /* a block's leader line: from the nearest edge of the block to its point inside the picture */
 function blockPointerLine(b){
@@ -12463,6 +12513,87 @@ function blockPointerLine(b){
   if (L < 12) return null;
   x += dx / L * 8; y += dy / L * 8;   // a small gap off the text
   return { x1: Math.round(x), y1: Math.round(y), x2: Math.round(P.x), y2: Math.round(P.y) };
+}
+/* a plain column of text blocks (or a set of numbered ones) is set like a page of text: lined
+   up with the slide title, one size throughout, evenly spaced and as large as the room allows.
+   Runs once, when a bundle or a saved deck is opened, and only writes positions and sizes, so
+   anything moved by hand afterwards stays put. Blocks arranged around a picture are left alone. */
+let _blkCtx = null;
+function blockLines(text, fs, w, serif, bold){
+  if (!text) return 0;
+  _blkCtx = _blkCtx || document.createElement('canvas').getContext('2d');
+  const plain = mathToPlainText(stripFill(text));
+  // blanks are padded for handwriting (see setMathContent)
+  let extra = 0;
+  if (hasFill(text)) for (const m of text.matchAll(FILL_RE)) extra += m[1].length * 0.2 * fs;
+  const f = serif ? "'Iowan Old Style','Palatino Linotype',Palatino,Georgia,'Times New Roman',serif" : "ui-sans-serif,system-ui,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  _blkCtx.font = `${bold ? 700 : 400} ${fs}px ${f}`;
+  const width = t => _blkCtx.measureText(t).width + 1;
+  let n = 1, cur = '';
+  for (const word of plain.split(/\s+/)){
+    const next = cur ? cur + ' ' + word : word;
+    if (cur && width(next) > w){ n++; cur = word; } else cur = next;
+  }
+  return extra ? Math.max(n, Math.ceil((width(plain) + extra) / (w * 0.95))) : n;
+}
+function flowBlocks(s){
+  const bl = s.blocks || [];
+  if (s.blocksFlowed || !bl.length) return;
+  s.blocksFlowed = true;
+  if (s.type === 'title'){
+    // short lines under a centred title read best centred too
+    bl.forEach(b => { b.align = 'center'; });
+    return;
+  }
+  if (bl.length < 3 || bl.some(b => b.align !== 'left' || b.w == null || b.h == null)) return;
+  const steps = bl.every(b => isBareStep(b) || (b.style === 'step' && !b.body && /^\s*\d{1,3}[.)]?\s+\S/.test(b.headline)));
+  const x0 = Math.min(...bl.map(b => b.x)), y0 = Math.min(...bl.map(b => b.y));
+  if (!steps && bl.some(b => Math.abs(b.x - x0) > 6 || Math.abs(b.w - bl[0].w) > 12 || b.style === 'strike' || (b.style === 'step' && !b.headline.trim()))) return;
+  const box = k => (s.boxes && s.boxes[k] && !s.boxes[k].hidden) ? s.boxes[k] : {};
+  const hb = box('headline'), hx = hb.x != null ? hb.x : 80;
+  const x = Math.abs(x0 - hx) <= 64 ? hx : x0;
+  const headEnd = s.headline ? (hb.y != null ? hb.y : 46) + blockLines(s.headline, hb.fs || 45, hb.w || 1100, true, true) * (hb.fs || 45) * 1.12 : 40;
+  const under = k => box(k).y != null && s[k] ? box(k).y + (box(k).fs || 20) * 1.35 + 14 : 0;   // pronunciation, word roots
+  const top = Math.max(y0, Math.round(headEnd + 20), Math.round(under('say')), Math.round(under('roots')));
+  let right = Math.max(...bl.map(b => b.x + b.w)), bot = s.callout ? (box('callout').y != null ? box('callout').y : 600) - 24 : 640;
+  const oldBot = Math.max(...bl.map(b => b.y + b.h));
+  // whatever else sits on the slide keeps its room
+  const rects = [...s.images, ...(s.rings || []), ...(s.marks || []).filter(m => m.w != null)].map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  (s.marks || []).filter(m => m.x1 != null).concat((s.arrows || []).filter(a => a.x1 != null)).forEach(m =>
+    rects.push({ x: Math.min(m.x1, m.x2), y: Math.min(m.y1, m.y2), w: Math.abs(m.x2 - m.x1), h: Math.abs(m.y2 - m.y1) }));
+  (s.texts || []).forEach(t => rects.push({ x: t.x, y: t.y, w: t.w || Math.min(500, String(t.text || '').length * (t.fs || 32) * 0.55), h: (t.fs || 32) * 1.4 }));
+  for (const r of rects){
+    if (r.x == null || r.y == null || r.y + r.h <= top || r.y >= bot || r.x >= right + 30 || r.x + r.w <= x) continue;
+    if (r.y >= oldBot - 10){ bot = Math.min(bot, r.y - 16); continue; }
+    if (r.x > x + (right - x) * 0.75){ right = Math.min(right, r.x - 30); continue; }
+    return;                                  // something is placed among the text: leave it as arranged
+  }
+  const W = Math.round(right - x), H = bot - top, n = bl.length, minGap = 15;
+  if (W < 260 || H < 160) return;
+  const fit = f => bl.map(b => {
+    if (steps){
+      const hfs = Math.round(33 * f), t = BLOCK_STEP_RE.exec(b.headline)[2];
+      if (!t){ const bfs = Math.round(29 * f); return { hfs, bfs, h: Math.round(Math.max(hfs * 1.35, blockLines(b.body, bfs, W - Math.round(hfs * 1.55), false, false) * bfs * 1.32)) }; }
+      return { hfs, bfs: b.bfs, h: Math.round(Math.max(1.35, blockLines(t, hfs, W - Math.round(hfs * 1.55), true, false) * 1.2) * hfs) };
+    }
+    const ex = isExampleBlock(b), hfs = Math.round((ex ? 22 : 30) * f), bfs = Math.round((ex ? 22 : 21.5) * f);
+    if (ex) return { hfs: bfs, bfs, h: Math.round(blockLines('Example: ' + b.body, bfs, W, true, false) * bfs * 1.32) };
+    const stat = b.style === 'stat', sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline), ind = sm && sm[2] ? Math.round(hfs * 1.55) : 0;
+    return { hfs, bfs, h: Math.round((b.headline ? blockLines(b.headline, hfs * (stat ? 1.12 : 1), W - ind, true, true) * hfs * 1.14 + (stat ? hfs * 0.36 : sm ? hfs * 0.25 : 0) : 0)
+      + (b.body ? blockLines(b.body, bfs, W - ind, false, false) * bfs * 1.32 + 3 : 0)) };
+  });
+  let f = 1.12, g = fit(f);
+  const sum = a => a.reduce((t, r) => t + r.h, 0);
+  while (sum(g) + minGap * (n - 1) > H && f > 0.62) g = fit(f -= 0.02);
+  if (sum(g) + 8 * (n - 1) > H) return;      // too much text to set this way
+  const gap = Math.min((H - sum(g)) / (n - 1), steps ? 34 : 30);
+  const order = steps ? [...bl].sort((a, b) => parseInt(a.headline) - parseInt(b.headline)) : [...bl].sort((a, b) => a.y - b.y);
+  let y = top;
+  for (const b of order){
+    const r = g[bl.indexOf(b)];
+    Object.assign(b, { x, y: Math.round(y), w: W, h: r.h, hfs: r.hfs, bfs: r.bfs, flowed: true });
+    y += r.h + gap;
+  }
 }
 /* theme colours for a block's accent word */
 function blockColors(accent, pal, dark){
@@ -12916,6 +13047,7 @@ async function importLectureBundle(file){
     if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
   }
   applyBundleExtras(d, meta, lecture);
+  d.slides.forEach(flowBlocks);
   // picture credits go into the speaker notes
   for (const s of d.slides) if (credits[s.id])
     s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');
