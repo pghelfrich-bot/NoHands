@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LectureFlow — image-first presentation builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230c2233'/><path d='M22 64 C 38 30, 62 30, 78 50' stroke='%2338bdf8' stroke-width='7' fill='none' stroke-linecap='round'/><circle cx='78' cy='50' r='8' fill='%232dd4bf'/></svg>">
-<link rel="stylesheet" href="styles.css?v=20261222a">
+<link rel="stylesheet" href="styles.css?v=20261222b">
 </head>
 <body>
 
@@ -267,6 +267,7 @@ Design: free-text notes
         <button id="sel-front" class="btn small" title="Bring forward">▲</button>
         <button id="sel-back"  class="btn small" title="Send backward">▼</button>
         <button id="sel-cutout" class="btn small" title="Toggle background cut-out (free, in-browser). Alt-click for an HD pass via your remove.bg / PhotoRoom key.">✂</button>
+        <button id="sel-backing" class="btn small" title="Put a plain light backing behind this see-through graphic, or take it away">▦</button>
         <button id="sel-alt" class="btn small" title="Edit this image's description (alt text) for accessibility">✎ Alt</button>
         <button id="sel-delete" class="btn small danger" title="Delete element">✕</button>
       </span>
@@ -402,6 +403,18 @@ Design: free-text notes
       <label class="field">Blur <span id="bg-blur-val">8px</span>
         <input id="bg-blur" type="range" min="0" max="20" step="1" value="8">
       </label>
+      <label class="field" title="Which text colour to use over the background photo. The photo is faded just enough for that text to read clearly">Text over the photo
+        <select id="bg-text">
+          <option value="match">Match each slide's theme</option>
+          <option value="dark">Dark text on every slide</option>
+          <option value="light">Light text on every slide</option>
+          <option value="off">Leave the photo untouched</option>
+        </select>
+      </label>
+      <label class="field" title="How far the photo is faded behind the text. Automatic picks the least fading that keeps the text readable">Photo fade <span id="bg-fade-val">automatic</span>
+        <input id="bg-fade" type="range" min="0" max="95" step="1" value="60">
+      </label>
+      <button id="bg-fade-auto" class="btn small" type="button" title="Go back to the automatic fade" style="display:block;width:auto;margin:0 14px 14px">Automatic fade</button>
       <label class="check" title="Show the first slide's background photo sharp (unblurred) while every other slide keeps the blur — great for a striking title slide">
         <input type="checkbox" id="bg-sharp-first"> Keep the first slide sharp <span class="muted">(blur the rest)</span>
       </label>
@@ -853,6 +866,6 @@ Design: free-text notes
 <div id="toast" hidden></div>
 
 <input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-<script src="app.js?v=20261222a"></script>
+<script src="app.js?v=20261222b"></script>
 </body>
 </html>
