@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-22a';
+const APP_VERSION = '2026-12-22b';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -308,12 +308,17 @@ const SLIDE_CSS = `
    photo's brightness and add a legibility halo so it reads on any photo. Labels
    that carry their own background box (chips, cards, figure captions) are
    excluded — they manage their own contrast and must keep their own text colour. */
-.slide.has-bg.bg-light:not(.cine),
-.slide.has-bg.bg-light:not(.cine) .lf-box:not(.lf-chip):not(.lf-anncard):not(.lf-figcap),.slide.has-bg.bg-light:not(.cine) .serif,.slide.has-bg.bg-light:not(.cine) .lf-ann:not(.lf-chip):not(.lf-anncard):not(.lf-figcap){
+.slide.has-bg.bg-light:not(.cine):not(.bg-toned),
+.slide.has-bg.bg-light:not(.cine):not(.bg-toned) .lf-box:not(.lf-chip):not(.lf-anncard):not(.lf-figcap),.slide.has-bg.bg-light:not(.cine):not(.bg-toned) .serif,.slide.has-bg.bg-light:not(.cine):not(.bg-toned) .lf-ann:not(.lf-chip):not(.lf-anncard):not(.lf-figcap){
   color:#16222c;text-shadow:0 1px 2px rgba(255,255,255,.92),0 0 18px rgba(255,255,255,.7)}
-.slide.has-bg.bg-dark:not(.cine),
-.slide.has-bg.bg-dark:not(.cine) .lf-box:not(.lf-chip):not(.lf-anncard):not(.lf-figcap),.slide.has-bg.bg-dark:not(.cine) .serif,.slide.has-bg.bg-dark:not(.cine) .lf-ann:not(.lf-chip):not(.lf-anncard):not(.lf-figcap){
+.slide.has-bg.bg-dark:not(.cine):not(.bg-toned),
+.slide.has-bg.bg-dark:not(.cine):not(.bg-toned) .lf-box:not(.lf-chip):not(.lf-anncard):not(.lf-figcap),.slide.has-bg.bg-dark:not(.cine):not(.bg-toned) .serif,.slide.has-bg.bg-dark:not(.cine):not(.bg-toned) .lf-ann:not(.lf-chip):not(.lf-anncard):not(.lf-figcap){
   color:#f4f8fb;text-shadow:0 1px 4px rgba(0,0,0,.9),0 0 12px rgba(0,0,0,.65)}
+.slide.bg-toned.bg-light .lf-frame{border-color:rgba(20,32,44,.22)}
+.slide .lf-img.graphic img{filter:none}
+.slide .lf-back{position:absolute;z-index:-1;pointer-events:none}
+.slide .lf-back.soft{inset:4px;background:rgba(250,248,243,.86);box-shadow:0 0 22px 24px rgba(250,248,243,.86);border-radius:20px}
+.slide .lf-back.paper{inset:-16px;background:#faf8f3;border-radius:3px}
 /* over a photo, firm up the dark chip fill so white text always reads against a
    busy background (the translucent .72 default lets too much photo through) */
 .slide.has-bg .lf-ann.lf-chip:not(.lf-chip-light){background:rgba(9,15,23,.92)}
@@ -3774,6 +3779,138 @@ function roadmapGeom(n, split = false){
 let editorFillView = 'presenter';
 /* which version of a fill-in slide to draw: 'presenter' (fill-ins in gold),
    'projector' (blanks) or 'full' (plain text) */
+/* ---- text over a background photo ----
+   A blurred photo is often mid-toned, where neither dark nor light text reads. The photo is
+   measured once (bg.tone: a few hundred sample colours) and faded toward warm white (light
+   slides) or the theme's dark colour (dark slides) by just enough for the text to be clear.
+   deck.photoText: 'match' (each slide's own theme, the default) | 'dark' text | 'light' text |
+   'off' (photo untouched). deck.photoFade: 0-0.95 set by hand, or null for automatic. */
+const srgbLin = v => (v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+const relLum = (r, g, b) => 0.2126 * srgbLin(r) + 0.7152 * srgbLin(g) + 0.0722 * srgbLin(b);
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const photoSat = a => (1 + a * 1.1).toFixed(2);   // more fade, more colour: keeps the photo alive underneath
+const photoToned = deck => deck.photoText !== 'off';
+const veilColor = (pal, dark) => dark ? pal.darkSolid : WARM_WHITE;
+function photoFade(deck, pal, dark, sharp){
+  if (deck.photoFade != null) return deck.photoFade;
+  const bg = deck.background, tone = bg && bg.tone;
+  if (!tone || !tone.length) return 0.6;
+  // a sharp opening slide carries mostly large type, so it keeps more of its photo
+  const goal = dark ? (sharp ? 0.17 : 0.11) : (sharp ? 0.38 : 0.45);
+  const v = hexRGB(veilColor(pal, dark)), n = tone.length / 3;
+  for (let a = 0; a < 0.92; a += 0.02){
+    let bad = 0;
+    for (let i = 0; i < tone.length; i += 3){
+      const L = relLum(tone[i] * (1 - a) + v[0] * a, tone[i + 1] * (1 - a) + v[1] * a, tone[i + 2] * (1 - a) + v[2] * a);
+      if (dark ? L > goal : L < goal) bad++;
+    }
+    if (bad <= n * 0.05) return +a.toFixed(2);
+  }
+  return 0.92;
+}
+function loadForPixels(src){
+  return new Promise((ok, no) => {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => ok(img); img.onerror = no; img.src = src;
+  });
+}
+async function measurePhoto(src){
+  const img = await loadForPixels(src), cv = document.createElement('canvas');
+  cv.width = 24; cv.height = 14;
+  const x = cv.getContext('2d'); x.drawImage(img, 0, 0, 24, 14);
+  const d = x.getImageData(0, 0, 24, 14).data, out = [];
+  for (let i = 0; i < d.length; i += 4) out.push(d[i], d[i + 1], d[i + 2]);
+  return out;
+}
+/* is a see-through picture a chart or line drawing (a few flat colours, dark lines) rather than
+   a cut-out photo? Those need something plain behind them to read. */
+async function looksLikeGraphic(src){
+  const img = await loadForPixels(src), k = Math.min(1, 480 / Math.max(img.naturalWidth || 480, 1));
+  const w = Math.max(1, Math.round((img.naturalWidth || 480) * k)), h = Math.max(1, Math.round((img.naturalHeight || 300) * k));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  // no smoothing, so drawn areas keep their exact colours while photos stay grainy
+  const x = cv.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(img, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, bins = new Map();
+  let solid = 0, inky = 0;
+  for (let i = 0; i < d.length; i += 4){
+    if (d[i + 3] < 235) continue;
+    solid++;
+    const L = relLum(d[i], d[i + 1], d[i + 2]);
+    if (L < 0.18) inky++;
+    const b = d[i] << 16 | d[i + 1] << 8 | d[i + 2];
+    bins.set(b, (bins.get(b) || 0) + 1);
+  }
+  if (!solid || solid > w * h * 0.97) return false;
+  const top = [...bins.values()].sort((a, b) => b - a).slice(0, 8).reduce((a, b) => a + b, 0) / solid;
+  if (typeof window !== 'undefined' && window.LF_DEBUG) console.log('graphic?', top.toFixed(2), (inky / solid).toFixed(2));
+  return top > 0.5 && inky / solid > 0.02;
+}
+/* 'soft' (a feathered light patch), 'paper' (a plain light sheet, on dark slides) or null.
+   im.backing true/false is the teacher's own choice from the toolbar. */
+function imageBacking(im, dark, hasPhoto){
+  if (!im.cutout || im.backing === false) return null;
+  if (im.backing === true || (im.graphic && (hasPhoto || dark))) return dark ? 'paper' : 'soft';
+  return null;
+}
+/* measure whatever this deck hasn't had measured yet, then redraw once */
+const _measured = new Set();
+async function measureDeckPictures(deck){
+  if (!deck || !deck.slides) return false;
+  let changed = false;
+  const key = src => src.length + src.slice(0, 80) + src.slice(-40);
+  const bg = deck.background;
+  if (bg && bg.src && !bg.tone && !_measured.has(key(bg.src))){
+    _measured.add(key(bg.src));
+    try { bg.tone = await measurePhoto(bg.src); changed = true; } catch (e) {}
+  }
+  for (const s of deck.slides) for (const im of s.images || []){
+    const src = im.cutSrc || im.src;
+    if (!im.cutout || im.graphic !== undefined || !src || _measured.has(im.id + key(src))) continue;
+    _measured.add(im.id + key(src));
+    try { im.graphic = await looksLikeGraphic(src); changed = changed || im.graphic; } catch (e) {}
+  }
+  return changed;
+}
+/* one text colour for the whole presentation; 'match' gives every slide its own theme back */
+function setPhotoText(deck, mode){
+  const pal = palette(deck), pairs = [[pal.accentInk || pal.accent, pal.accent], ['#1f2d3a', '#e9f1f8'], ['#17252f', '#edf3f9']];
+  deck.photoText = mode === 'match' ? null : mode;
+  for (const s of deck.slides){
+    const was = isDark(s);
+    if (mode === 'dark' || mode === 'light'){
+      if (s.themeWas === undefined) s.themeWas = s.theme || null;
+      s.theme = mode === 'dark' ? 'light' : 'dark';
+    } else if (s.themeWas !== undefined){ s.theme = s.themeWas; delete s.themeWas; }
+    const now = isDark(s);
+    if (was === now) continue;
+    // labels and drawn lines that took the theme's own colours follow it
+    for (const o of [...(s.texts || []).filter(t => !t.bg), ...(s.marks || []), ...(s.rings || []), ...(s.arrows || [])]){
+      const ox = o.x != null ? o.x + (o.w || 0) / 2 : (o.x1 + o.x2) / 2, oy = o.y != null ? o.y + (o.h || 0) / 2 : (o.y1 + o.y2) / 2;
+      if (s.images.some(m => m.graphic && ox > m.x - 16 && ox < m.x + m.w + 16 && oy > m.y - 16 && oy < m.y + m.h + 16)) continue;   // drawn on a graphic's own light backing
+      const p = o.color && pairs.find(p => p[was ? 1 : 0].toLowerCase() === String(o.color).toLowerCase());
+      if (p) o.color = p[now ? 1 : 0];
+    }
+  }
+}
+/* the photo with its fade baked in, for PowerPoint */
+async function tonedPhotoURL(src, color, a){
+  try {
+    const img = await loadForPixels(src), cv = document.createElement('canvas');
+    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const x = cv.getContext('2d');
+    x.filter = `saturate(${photoSat(a)})`; x.drawImage(img, 0, 0); x.filter = 'none';
+    x.globalAlpha = a; x.fillStyle = color; x.fillRect(0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', 0.88);
+  } catch (e) { return src; }
+}
+/* a light patch with feathered edges, as a picture (PowerPoint has no soft-edged box here) */
+function softPatchURL(w, h, pad){
+  const cv = document.createElement('canvas'); cv.width = Math.round(w + pad * 2); cv.height = Math.round(h + pad * 2);
+  const x = cv.getContext('2d');
+  x.filter = `blur(${Math.round(pad * 0.42)}px)`; x.fillStyle = 'rgba(250,248,243,.88)';
+  x.fillRect(pad * 0.75, pad * 0.75, cv.width - pad * 1.5, cv.height - pad * 1.5);
+  return cv.toDataURL('image/png');
+}
 function fillViewFor(deck, opts = {}){
   if (opts.fillView) return opts.fillView;
   if (deck.fillView) return deck.fillView;
@@ -3801,8 +3938,9 @@ function renderSlide(slide, deck, opts = {}){
   // an explicit Dark/Light theme choice overrides the photo's auto-detected
   // brightness, so the Theme dropdown visibly controls text treatment over a
   // background (and lets you correct a mis-classified photo)
-  const bgIsDark = slide.theme === 'dark' ? true : slide.theme === 'light' ? false : (bg && bg.dark);
-  const bgCls = (bg && bg.src) ? ' has-bg ' + (bgIsDark ? 'bg-dark' : 'bg-light') : '';
+  const toned = !!(bg && bg.src && photoToned(deck));
+  const bgIsDark = toned ? dark : slide.theme === 'dark' ? true : slide.theme === 'light' ? false : (bg && bg.dark);
+  const bgCls = (bg && bg.src) ? ' has-bg ' + (bgIsDark ? 'bg-dark' : 'bg-light') + (toned ? ' bg-toned' : '') : '';
   const cine = slide.type === 'content' && slide.images.length && effContentLayout(slide) === 'cinematic';
   const root = el('div', 'slide ' + (dark ? 'dark' : 'light') + bgCls + (cine ? ' cine' : '') + (deck.frame ? ' framed' : ''));
   root.dataset.type = slide.type;
@@ -3814,12 +3952,14 @@ function renderSlide(slide, deck, opts = {}){
   root.style.setProperty('--lf-accent', cine ? pal.accent : accLine);
 
   if (bg && bg.src){
-    // no colour wash — let the blurred HD photo show; text gets a legibility halo (.has-bg) instead
+    // the photo, then just enough of a fade for the text to read (see photoFade)
     const img = el('img', 'lf-bg');
     img.src = bg.src; img.alt = '';
     const blurPx = ((deck.bgSharpFirst || deck.bgFirstOnly) && slideIdx === 0) ? 0 : (bg.blur || 0);
-    img.style.filter = `blur(${blurPx}px)`;
+    const fade = toned ? photoFade(deck, pal, dark, !blurPx && slideIdx === 0) : 0;
+    img.style.filter = `blur(${blurPx}px)` + (toned ? ` saturate(${photoSat(fade)})` : '');
     root.appendChild(img);
+    if (toned) root.appendChild(el('div', 'lf-bgscrim', `background:${hexA(veilColor(pal, dark), fade)};`));
   }
 
   root.appendChild(motifSVG(pal, dark));
@@ -3923,7 +4063,7 @@ function renderTitle(root, slide, deck, pal, dark, opts){
   const kx = centered ? 140 : 96, kw = centered ? 1000 : 1010;
   const ta = centered ? 'text-align:center;' : '';
   appendBox(root, mkBox(slide, 'kicker', { x: kx, y: 232 - up, w: kw, fs: 16, z: 5 }, kicker,
-    `letter-spacing:3.5px;text-transform:uppercase;opacity:.8;color:${pal.accent2};font-weight:600;${ta}`,
+    `letter-spacing:3.5px;text-transform:uppercase;opacity:.8;color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:600;${ta}`,
     { ...opts, editKey: 'date' }));
   root.appendChild(el('div', '', `position:absolute;left:${centered ? 608 : 96}px;top:${272 - up}px;width:64px;height:5px;
     border-radius:3px;background:${pal.accent};z-index:5;`));
@@ -4717,6 +4857,9 @@ function renderImages(root, slide, opts){
     img.src = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
     img.alt = imgAlt(slide, im);
     img.draggable = false;
+    const back = bleed ? null : imageBacking(im, root.classList.contains('dark'), root.classList.contains('has-bg'));
+    if (back || (im.graphic && im.cutout)) node.classList.add('graphic');
+    if (back) node.appendChild(el('div', 'lf-back ' + back));
     // a set border (lecture bundles): crisp, its own width and colour
     if (im.borderW != null && !im.cutout && !bleed)
       img.style.cssText = im.borderW ? `border:${im.borderW}px solid ${im.borderColor || '#ffffff'};box-sizing:border-box;background:${im.borderColor || '#ffffff'}`
@@ -4777,7 +4920,7 @@ const BLOCK_STEP_RE = /^\s*(\d{1,3})[.)]?(?:\s+([\s\S]*))?$/;
 const BLOCK_NUM_RE = /((?<![A-Za-z\d.,])\d+(?:[.,]\d+)*%?)/;   // not the 3 in cm3
 const BLOCK_NUM_K = 1.4;                    // how much bigger a key number is than its heading
 const isExampleBlock = b => b.style !== 'stat' && b.style !== 'step' && /^\s*examples?\s*:?\s*$/i.test(b.headline || '');
-const blockBodyInk = dark => dark ? '#b4c3d2' : '#46555f';
+const blockBodyInk = (dark, onPhoto) => onPhoto ? (dark ? '#dde7f0' : '#26343f') : dark ? '#b4c3d2' : '#46555f';
 /* "01" alone over its text (a quiz question): the numeral hangs beside the text */
 const isBareStep = b => b.style === 'step' && !!b.body && /^\s*\d{1,3}[.)]?\s*$/.test(b.headline || '');
 const blockStepCol = b => Math.round(b.hfs * 1.55);   // the numeral's column
@@ -4800,7 +4943,7 @@ function fillBlockHead(h, b, c){
   } else setMathContent(h, b.headline);
 }
 function renderBlocks(root, slide, pal, dark, opts){
-  const muted = blockBodyInk(dark);
+  const muted = blockBodyInk(dark, root.classList.contains('has-bg'));
   for (const b of slide.blocks || []){
     const c = blockColors(b.accent, pal, dark);
     if (b.style === 'stat' && b.flowed) c.acc = blockColors('ochre', pal, dark).acc;
@@ -5282,6 +5425,7 @@ function applySelection(root){
   const isArrow = !group && info && info.type === 'arrow';
   const isText = group ? group.every(g => g.info.isText) : !!(info && info.isText);
   $('#sel-cutout').disabled = !isImg;
+  $('#sel-backing').disabled = !isImg;
   $('#sel-alt').disabled = !isImg;
   $('#sel-front').disabled = $('#sel-back').disabled = !isImg;
   const align = (!group && isText) ? (info.obj.align || 'left') : null;
@@ -6109,6 +6253,11 @@ function refreshAll(){
   renderRail();
   updateToolbar();
   save();
+  measureSoon();
+}
+function measureSoon(){
+  const d = state.deck;
+  measureDeckPictures(d).then(ch => { if (ch && state.deck === d && !(document.activeElement && document.activeElement.isContentEditable)){ renderEditor(); renderRail(); syncPhotoText(); save(); } });
 }
 
 /* ================= undo / redo ================= */
@@ -7226,6 +7375,14 @@ async function setBackgroundFromResult(r){
   refreshAll();
 }
 
+function syncPhotoText(){
+  const d = state.deck, on = !!(d && d.background && d.background.src);
+  $('#bg-text').value = (d && d.photoText) || 'match';
+  const s = cur(), f = d ? (d.photoFade != null ? d.photoFade : on && s ? photoFade(d, palette(d), isDark(s), false) : 0.6) : 0.6;
+  $('#bg-fade').value = Math.round(f * 100);
+  $('#bg-fade-val').textContent = Math.round(f * 100) + '%' + (d && d.photoFade == null ? ' (automatic)' : '');
+  $('#bg-fade').disabled = $('#bg-fade-auto').disabled = !!(d && d.photoText === 'off');
+}
 /* reflect deck.background / deck.frame in the Background tab controls */
 function showBgCurrent(){
   const bg = state.deck && state.deck.background;
@@ -7249,6 +7406,7 @@ function showBgCurrent(){
   $('#bg-first-only').checked = !!(state.deck && state.deck.bgFirstOnly);
   $('#bg-motion').checked = !!(state.deck && state.deck.motion);
   $('#bg-arrows').value = (state.deck && state.deck.arrows) || 'none';
+  syncPhotoText();
   const textScaleVal = (state.deck && state.deck.textScale) || 1;
   $('#bg-textscale').value = textScaleVal;
   $('#bg-textscale-val').textContent = Math.round(textScaleVal * 100) + '%';
@@ -9811,8 +9969,16 @@ async function exportPPTX(opts = {}){
   const txtShadowBg = bgData
     ? { type: 'outer', color: bgTextLight ? '000000' : 'FFFFFF', blur: 4, offset: 2, angle: 90, opacity: 0.6 }
     : undefined;
-  const addBackground = (sl, idx) => {
-    const data = ((deck.bgSharpFirst || deck.bgFirstOnly) && idx === 0) ? bgDataSharp : bgData;
+  await measureDeckPictures(deck);
+  const tonedBg = {};
+  if (bgData && photoToned(deck)) for (const [i, sd] of [...deck.slides.entries(), [-1, null]]){
+    const dk = sd ? isDark(sd) : true, sharp = !!bgDataSharp && i === 0, k = (dk ? 'd' : 'l') + (sharp ? 's' : '');
+    if (!tonedBg[k] && !(deck.bgFirstOnly && i !== 0))
+      tonedBg[k] = await tonedPhotoURL(sharp ? bgDataSharp : bgData, veilColor(pal, dk), photoFade(deck, pal, dk, sharp));
+  }
+  const addBackground = (sl, idx, dk = true) => {
+    const sharp = !!bgDataSharp && idx === 0;
+    const data = tonedBg[(dk ? 'd' : 'l') + (sharp ? 's' : '')] || (sharp ? bgDataSharp : bgData);
     if (!data) return;
     sl.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5, sizing: { type: 'cover', w: 13.333, h: 7.5 } });
   };
@@ -9820,7 +9986,7 @@ async function exportPPTX(opts = {}){
     if (!deck.frame) return;
     sl.addShape('rect', { x: I(16), y: I(16), w: I(1280 - 32), h: I(720 - 32),
       fill: { type: 'none' },
-      line: { color: (onBg || dark) ? 'FFFFFF' : '141C2C', width: 1.5,
+      line: { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5,
               transparency: onBg ? 30 : (dark ? 55 : 80) } });
   };
   const arrowC = arrowColor(deck);
@@ -9863,10 +10029,10 @@ async function exportPPTX(opts = {}){
     }
     const bgHere = !!bgData && !(deck.bgFirstOnly && idx !== 0);
     sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : (deck.bgFirstOnly && !bgHere ? WARM_WHITE : pal.lightSolid)) };
-    if (bgHere) addBackground(sl, idx);
-    const txtShadow = bgHere ? txtShadowBg : undefined;
+    if (bgHere) addBackground(sl, idx, dark);
+    const txtShadow = bgHere && !photoToned(deck) ? txtShadowBg : undefined;
     let ink = dark ? 'EDF3F9' : '17252F';
-    if (bgHere) ink = bgTextLight ? 'F4F8FB' : '16222C';
+    if (bgHere) ink = (photoToned(deck) ? dark : bgTextLight) ? 'F4F8FB' : '16222C';
     const acc = C(dark ? pal.accent : pal.accentInk);
     const accBar = C(pal.accent);
 
@@ -9893,7 +10059,7 @@ async function exportPPTX(opts = {}){
 
     if (s.type === 'title'){
       const G = titleGeom(s), up = G.up;
-      T((deck.date || 'Lecture').toUpperCase(), { x: I(96), y: I(212 - up), w: I(1000), h: I(36), fontSize: 12 * TS, charSpacing: 4, color: C(pal.accent2), align: boxAlign('kicker') });
+      T((deck.date || 'Lecture').toUpperCase(), { x: I(96), y: I(212 - up), w: I(1000), h: I(36), fontSize: 12 * TS, charSpacing: 4, color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), align: boxAlign('kicker') });
       rule(96, 268 - up, 64);
       T(s.headline || deck.title, { x: I(96), y: I(292 - up), w: I(1010), h: I(s.callout ? 96 : 210), fontFace: SERIF, fontSize: pt(fitHeadlineFS(s.headline || deck.title, 1000, 74, 44) * TS), bold: true, align: boxAlign('headline'), ...colorOpts(boxObj('headline')) });
       if (s.callout) T(s.callout, { x: I(96), y: I(392 - up), w: I(1010), h: I(60), fontFace: SERIF, fontSize: pt(32 * TS), align: boxAlign('callout'), ...colorOpts(boxObj('callout')) });
@@ -10263,6 +10429,9 @@ async function exportPPTX(opts = {}){
         sl.addImage({ data, altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b),
           sizing: { type: 'cover', w: I(im.w - 2 * b), h: I(im.h - 2 * b) } });
       } else {
+        const back = imageBacking(im, dark, bgHere);
+        if (back === 'paper') sl.addShape('rect', { x: I(im.x - 16), y: I(im.y - 16), w: I(im.w + 32), h: I(im.h + 32), fill: { color: 'FAF8F3' }, line: { type: 'none' } });
+        else if (back) sl.addImage({ data: softPatchURL(im.w, im.h, 40), altText: '', x: I(im.x - 40), y: I(im.y - 40), w: I(im.w + 80), h: I(im.h + 80) });
         sl.addImage({ data, altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h),
           sizing: { type: im.cutout ? 'contain' : 'cover', w: I(im.w), h: I(im.h) } });
       }
@@ -10364,7 +10533,7 @@ async function exportPPTX(opts = {}){
       const c = blockColors(b.accent, pal, dark), ex = isExampleBlock(b);
       if (b.style === 'step' || (b.style === 'stat' && b.flowed)) c.acc = blockColors('ochre', pal, dark).acc;
       if (b.color) c.ink = b.color;
-      const bodyInk = b.color || blockBodyInk(dark);
+      const bodyInk = b.color || blockBodyInk(dark, bgHere);
       const runsOf = (text, o) => hasFill(text)
         ? fillRuns(mathToPlainText(text), fv, dark).map(r => ({ text: r.text, options: { ...o, ...(r.options || {}) } }))
         : [{ text: mathToPlainText(text), options: { ...o } }];
@@ -13604,6 +13773,7 @@ function openDeck(deck){
   selectSlide(0);
   showBgCurrent();
   saveDeckNow();
+  measureSoon();
   // backfill the light/dark text choice for decks saved before brightness sampling existed
   if (deck.background && deck.background.src && deck.background.dark === undefined){
     imageAvgLum(deck.background.src).then(lum => {
@@ -14462,6 +14632,35 @@ function wireUI(){
   });
   $('#bg-blur').addEventListener('change', () => {
     if (state.deck && state.deck.background) save();
+  });
+  $('#bg-text').addEventListener('change', () => {
+    if (!guardDeck()) return;
+    checkpoint();
+    setPhotoText(state.deck, $('#bg-text').value);
+    syncPhotoText(); refreshAll();
+  });
+  let fadeCheckpointed = false;
+  $('#bg-fade').addEventListener('pointerdown', () => { fadeCheckpointed = false; });
+  $('#bg-fade').addEventListener('input', () => {
+    if (!state.deck) return;
+    if (!fadeCheckpointed){ checkpoint(); fadeCheckpointed = true; }
+    state.deck.photoFade = +$('#bg-fade').value / 100;
+    syncPhotoText(); renderEditor(); renderRail();
+  });
+  $('#bg-fade').addEventListener('change', () => { fadeCheckpointed = false; if (state.deck) save(); });
+  $('#bg-fade-auto').addEventListener('click', () => {
+    if (!guardDeck()) return;
+    checkpoint();
+    state.deck.photoFade = null;
+    syncPhotoText(); refreshAll();
+  });
+  $('#sel-backing').addEventListener('click', () => {
+    const s = cur(), im = s && state.sel && s.images.find(x => ('img:' + x.id) === state.sel);
+    if (!im) return;
+    if (!im.cutout){ toast('A backing is for see-through graphics; this picture already has its own background'); return; }
+    checkpoint();
+    im.backing = !imageBacking(im, isDark(s), !!(state.deck.background && state.deck.background.src && !s.noBg && !(state.deck.bgFirstOnly && state.cur > 0)));
+    refreshAll();
   });
   $('#bg-frame').addEventListener('change', () => {
     if (!guardDeck()) return;
