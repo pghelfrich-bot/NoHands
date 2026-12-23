@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-22b';
+const APP_VERSION = '2026-12-23a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -153,6 +153,7 @@ const SLIDE_CSS = `
 .slide .lf-img img{display:block;width:100%;height:100%;-webkit-user-drag:none;user-select:none;pointer-events:none}
 .slide .lf-img.photo img{object-fit:cover;border-radius:10px;box-shadow:0 16px 36px rgba(6,14,24,.35)}
 .slide .lf-img.bleed img{object-fit:cover;border-radius:0;box-shadow:none}
+.slide .lf-img.edge img{border-radius:0;box-shadow:none}
 .slide .lf-img.cut img{object-fit:contain;filter:drop-shadow(0 16px 24px rgba(6,14,24,.38))}
 .slide .lf-img.bordered img{border:7px solid #fff;box-sizing:border-box;background:#fff}
 /* image roles: a "place / zoom-in" photo is an oval vignette with a white ring */
@@ -3989,7 +3990,7 @@ function renderSlide(slide, deck, opts = {}){
   renderTexts(root, slide, opts);
   renderOverlays(root, slide, deck, opts);
   renderFooter(root, slide, deck, pal, dark, opts);
-  if (deck.frame) root.appendChild(el('div', 'lf-frame'));
+  if (deck.frame) root.appendChild(el('div', 'lf-frame', edgeFrameCss(slide)));
   return root;
 }
 
@@ -4828,9 +4829,10 @@ function renderImages(root, slide, opts){
   const fullBleed = slide.type === 'content' && contentLayout(slide).fullBleed;
   slide.images.forEach((im, i) => {
     const bleed = fullBleed && i === 0;
-    const z = bleed ? 1 : (im.z != null ? im.z : 10 + i);
-    const node = el('div', 'lf-img ' + (bleed ? 'bleed ' : '') + (im.cutout ? 'cut' : 'photo')
-      + (im.oval && !im.cutout && !bleed ? ' oval' : (im.border && !bleed ? ' bordered' : '')),
+    const edge = !!im.edge && !im.cutout && !bleed;
+    const z = bleed ? 1 : edge ? 2 : (im.z != null ? im.z : 10 + i);
+    const node = el('div', 'lf-img ' + (bleed ? 'bleed ' : edge ? 'edge ' : '') + (im.cutout ? 'cut' : 'photo')
+      + (edge ? '' : im.oval && !im.cutout && !bleed ? ' oval' : (im.border && !bleed ? ' bordered' : '')),
       `left:${im.x}px;top:${im.y}px;width:${im.w}px;height:${im.h}px;z-index:${z};`);
     node.dataset.id = im.id;
     node.dataset.sel = 'img:' + im.id;
@@ -4861,7 +4863,8 @@ function renderImages(root, slide, opts){
     if (back || (im.graphic && im.cutout)) node.classList.add('graphic');
     if (back) node.appendChild(el('div', 'lf-back ' + back));
     // a set border (lecture bundles): crisp, its own width and colour
-    if (im.borderW != null && !im.cutout && !bleed)
+    if (edge) img.style.objectPosition = focusCss(im);
+    if (im.borderW != null && !im.cutout && !bleed && !edge)
       img.style.cssText = im.borderW ? `border:${im.borderW}px solid ${im.borderColor || '#ffffff'};box-sizing:border-box;background:${im.borderColor || '#ffffff'}`
         : 'border:none';
     node.appendChild(img);
@@ -5220,10 +5223,16 @@ function renderAnchor(root, slide, deck, pal, dark){
   setMathContent(node, slide.anchor);
   root.appendChild(node);
 }
+/* beside an edge photo the thin frame goes round the text side only */
+function edgeFrameCss(slide){
+  const e = edgePhoto(slide);
+  return !e ? '' : e.left ? `left:${e.left}px;border-left:none;border-radius:0 8px 8px 0;` : `top:${e.top}px;border-top:none;border-radius:0 0 8px 8px;`;
+}
 function renderFooter(root, slide, deck, pal, dark, opts){
+  const edgeL = (edgePhoto(slide) || {}).left || 0;
   const i = opts.index ?? deck.slides.indexOf(slide);
   const n = opts.total ?? deck.slides.length;
-  root.appendChild(el('div', 'lf-footer', '', `${i + 1} / ${n}`));
+  root.appendChild(el('div', 'lf-footer', edgeL ? `left:${edgeL + 26}px;` : '', `${i + 1} / ${n}`));
 
   const attrs = [];
   for (const im of slide.images){
@@ -5233,7 +5242,7 @@ function renderFooter(root, slide, deck, pal, dark, opts){
     }
   }
   if (attrs.length){
-    root.appendChild(el('div', 'lf-credit', '',
+    root.appendChild(el('div', 'lf-credit', edgeL ? `left:${edgeL + 84}px;` : '',
       (attrs.length > 1 ? 'Photos: ' : 'Photo: ') + attrs.join(' · ')));
   }
 
@@ -6384,6 +6393,7 @@ function renderLayoutPanel(){
   const s = cur();
   if (!s) return;
   const opts = LAYOUTS[s.type] || [];
+  arrangementCards(list, s);
   const curLay = s.type === 'content' ? effContentLayout(s) : (s.layout || (opts[0] && opts[0].key));
   for (const o of opts){
     if (o.retired && o.key !== curLay) continue;   // layouts we no longer use (kept for old slides)
@@ -6403,6 +6413,7 @@ function applyLayout(key){
   const s = cur();
   if (!s) return;
   checkpoint();
+  restoreArrangement(s);
   s.layout = key;
   // clear manual geometry so the new layout's defaults apply cleanly
   s.boxes = {};
@@ -8217,6 +8228,7 @@ async function askFindImage(s, op){
       Object.assign(im, fitRect(im.w, im.h, { x: old.x, y: old.y, w: old.w, h: old.h }));
       if (!old.cutout && !im.cutout && !old.oval) Object.assign(im, { x: old.x, y: old.y, w: old.w, h: old.h });  // photos crop to fill the same box
       im.border = !!old.border || im.border; im.oval = !!old.oval; im.main = !!old.main;
+      if (old.edge && !im.cutout) im.edge = true;
       s.images.splice(s.images.indexOf(im), 1);
       s.images.splice(s.images.indexOf(old), 1, im);
       s.annotations.forEach(a => { if (a.img === old.id) a.img = im.id; });
@@ -9025,6 +9037,8 @@ async function figLibAddFile(file){
 
 function defaultImagePlacement(slide, natW, natH){
   const i = slide.images.length;
+  // a new photo on a re-arranged slide takes the old one's place
+  if (slide.arr && i === 0) return slide.arr.kind === 'top' ? { x: 0, y: 0, w: 1280, h: STRIP_H, edge: true } : { x: 0, y: 0, w: FLIP_W, h: 720, edge: true };
   if (slide.type === 'content'){
     const L = contentLayout(slide, { withImage: true });
     if (L.fullBleed && i === 0) return { x: 0, y: 0, w: 1280, h: 720 };
@@ -9982,8 +9996,17 @@ async function exportPPTX(opts = {}){
     if (!data) return;
     sl.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5, sizing: { type: 'cover', w: 13.333, h: 7.5 } });
   };
-  const addFrame = (sl, dark, onBg = !!bgData) => {
+  const addFrame = (sl, dark, onBg = !!bgData, e = null) => {
     if (!deck.frame) return;
+    if (e){
+      // beside an edge photo: three sides, round the text only
+      const o = { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5, transparency: onBg ? 30 : (dark ? 55 : 80) };
+      const L = e.left || 16, T0 = e.top || 16;
+      const seg = (x, y, w, h) => sl.addShape('line', { x: I(x), y: I(y), w: I(w), h: I(h), line: o });
+      if (e.left) seg(L, 16, 1264 - L, 0); else seg(16, T0, 0, 704 - T0);
+      seg(1264, T0, 0, 704 - T0); seg(L, 704, 1264 - L, 0);
+      return;
+    }
     sl.addShape('rect', { x: I(16), y: I(16), w: I(1280 - 32), h: I(720 - 32),
       fill: { type: 'none' },
       line: { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5,
@@ -10413,7 +10436,9 @@ async function exportPPTX(opts = {}){
       const data = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
       if (!data.startsWith('data:')) continue;
       const alt = imgAlt(s, im);
-      if (im.oval && !im.cutout){
+      if (im.edge && !im.cutout){
+        sl.addImage({ data: await cropToBox(data, im.w, im.h, im.focus != null ? im.focus : 0.5), altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h) });
+      } else if (im.oval && !im.cutout){
         // oval vignette: white ring behind, photo cropped to an ellipse inside it
         const b = im.borderW != null ? im.borderW : 5;
         sl.addShape('ellipse', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' },
@@ -10591,13 +10616,14 @@ async function exportPPTX(opts = {}){
 
     // footer + attribution — pulled up clear of the frame border when present
     const footY = deck.frame ? 672 : 688;
-    sl.addText(`${idx + 1} / ${deck.slides.length}`, { x: I(20), y: I(footY), w: I(80), h: I(24), fontSize: 8, color: dark ? '7E8FA0' : '8A98A6' });
+    const edgeL = (edgePhoto(s) || {}).left || 0;
+    sl.addText(`${idx + 1} / ${deck.slides.length}`, { x: I(edgeL + 20), y: I(footY), w: I(80), h: I(24), fontSize: 8, color: dark ? '7E8FA0' : '8A98A6' });
     const attrs = s.images.filter(im => im.attr && im.attr.author)
       .map(im => `${im.attr.author} / ${im.attr.sourceName} (${im.attr.license})`);
     if (attrs.length)
-      sl.addText('Photo: ' + [...new Set(attrs)].join(' · '), { x: I(84), y: I(footY), w: I(1000), h: I(24), fontSize: 7.5, color: dark ? '7E8FA0' : '8A98A6' });
+      sl.addText('Photo: ' + [...new Set(attrs)].join(' · '), { x: I(edgeL + 84), y: I(footY), w: I(1000 - edgeL), h: I(24), fontSize: 7.5, color: dark ? '7E8FA0' : '8A98A6' });
     if (s.notes) sl.addNotes(s.notes);
-    addFrame(sl, dark, bgHere);
+    addFrame(sl, dark, bgHere, edgePhoto(s));
     } // end revStep inner loop (cinematic reveal)
   } // end deck.slides for-of
 
@@ -12705,6 +12731,21 @@ function blockLines(text, fs, w, serif, bold){
   }
   return extra ? Math.max(n, Math.ceil((width(plain) + extra) / (w * 0.95))) : n;
 }
+/* sizes and heights for a set of blocks at scale f, wrapped to width W */
+function fitBlocks(bl, W, f, steps){
+  return bl.map(b => {
+    if (steps){
+      const hfs = Math.round(33 * f), t = BLOCK_STEP_RE.exec(b.headline)[2];
+      if (!t){ const bfs = Math.round(29 * f); return { hfs, bfs, h: Math.round(Math.max(hfs * 1.35, blockLines(b.body, bfs, W - Math.round(hfs * 1.55), false, false) * bfs * 1.32)) }; }
+      return { hfs, bfs: b.bfs, h: Math.round(Math.max(1.35, blockLines(t, hfs, W - Math.round(hfs * 1.55), true, false) * 1.2) * hfs) };
+    }
+    const ex = isExampleBlock(b), hfs = Math.round((ex ? 22 : 30) * f), bfs = Math.round((ex ? 22 : 21.5) * f);
+    if (ex) return { hfs: bfs, bfs, h: Math.round(blockLines('Example: ' + b.body, bfs, W, true, false) * bfs * 1.32) };
+    const stat = b.style === 'stat', sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline), ind = sm && sm[2] ? Math.round(hfs * 1.55) : 0;
+    return { hfs, bfs, h: Math.round((b.headline ? blockLines(b.headline, hfs * (stat ? 1.12 : 1), W - ind, true, true) * hfs * 1.14 + (stat ? hfs * 0.36 : sm ? hfs * 0.25 : 0) : 0)
+      + (b.body ? blockLines(b.body, bfs, W - ind, false, false) * bfs * 1.32 + 3 : 0)) };
+  });
+}
 function flowBlocks(s){
   const bl = s.blocks || [];
   if (s.blocksFlowed || !bl.length) return;
@@ -12739,18 +12780,7 @@ function flowBlocks(s){
   }
   const W = Math.round(right - x), H = bot - top, n = bl.length, minGap = 15;
   if (W < 260 || H < 160) return;
-  const fit = f => bl.map(b => {
-    if (steps){
-      const hfs = Math.round(33 * f), t = BLOCK_STEP_RE.exec(b.headline)[2];
-      if (!t){ const bfs = Math.round(29 * f); return { hfs, bfs, h: Math.round(Math.max(hfs * 1.35, blockLines(b.body, bfs, W - Math.round(hfs * 1.55), false, false) * bfs * 1.32)) }; }
-      return { hfs, bfs: b.bfs, h: Math.round(Math.max(1.35, blockLines(t, hfs, W - Math.round(hfs * 1.55), true, false) * 1.2) * hfs) };
-    }
-    const ex = isExampleBlock(b), hfs = Math.round((ex ? 22 : 30) * f), bfs = Math.round((ex ? 22 : 21.5) * f);
-    if (ex) return { hfs: bfs, bfs, h: Math.round(blockLines('Example: ' + b.body, bfs, W, true, false) * bfs * 1.32) };
-    const stat = b.style === 'stat', sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline), ind = sm && sm[2] ? Math.round(hfs * 1.55) : 0;
-    return { hfs, bfs, h: Math.round((b.headline ? blockLines(b.headline, hfs * (stat ? 1.12 : 1), W - ind, true, true) * hfs * 1.14 + (stat ? hfs * 0.36 : sm ? hfs * 0.25 : 0) : 0)
-      + (b.body ? blockLines(b.body, bfs, W - ind, false, false) * bfs * 1.32 + 3 : 0)) };
-  });
+  const fit = f => fitBlocks(bl, W, f, steps);
   let f = 1.12, g = fit(f);
   const sum = a => a.reduce((t, r) => t + r.h, 0);
   while (sum(g) + minGap * (n - 1) > H && f > 0.62) g = fit(f -= 0.02);
@@ -12763,6 +12793,315 @@ function flowBlocks(s){
     Object.assign(b, { x, y: Math.round(y), w: W, h: r.h, hfs: r.hfs, bfs: r.bfs, flowed: true });
     y += r.h + gap;
   }
+}
+/* ---- arrangements: the same slide, set another way ----
+   A bundle's fact slides usually all ask for "points left, picture right". These re-set a slide
+   without touching a word: 'flip' (picture on the left; a photo runs edge to edge) and 'top' (a photo
+   strip across the top, facts in two columns). Nothing here runs unless the teacher asks for it.
+   The slide's own positions are kept (s.arr.boxes, s.arr.img, and .o0 on each block, label and
+   picture), so 'original' is always a way back. */
+const ARRANGE_NAMES = { original: 'Original', flip: 'Flipped', top: 'Photo across the top' };
+const FLIP_W = 480, STRIP_H = 210;
+const pickGeom = (o, keys) => { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
+const GEOM_BLOCK = ['x', 'y', 'w', 'h', 'hfs', 'bfs'], GEOM_IMG = ['x', 'y', 'w', 'h'], GEOM_TEXT = ['x', 'y'], LOOK_TEXT = ['x', 'y', 'bg', 'color'];
+function putGeom(o, g, keys){ for (const k of keys){ if (g[k] === undefined) delete o[k]; else o[k] = g[k]; } }
+const arrangeKind = s => (s.arr && s.arr.kind) || 'original';
+const slideGeomSig = s => JSON.stringify([s.boxes && s.boxes.headline, s.boxes && s.boxes.callout,
+  (s.blocks || []).map(b => pickGeom(b, GEOM_BLOCK)), (s.images || []).map(m => pickGeom(m, GEOM_IMG)), (s.texts || []).map(t => pickGeom(t, GEOM_TEXT))]);
+function canArrange(s){
+  if (!s || s.type !== 'content' || s.fromTakeaway || s.say || s.roots) return false;
+  const bl = s.blocks || [], im = (s.images || [])[0];
+  if (s.images.length !== 1 || im.draw || im.continued || im.callback || !im.src) return false;
+  if ((s.arrows || []).length || (s.rings || []).length || (s.marks || []).length || (s.annotations || []).length) return false;
+  if (bl.length < 3 || bl.some(b => b.pointer || !b.flowed || b.style === 'step')) return false;
+  if (s.arr) return true;
+  const over = t => t.x >= im.x - 40 && t.x <= im.x + im.w && t.y >= im.y - 30 && t.y <= im.y + im.h + 40;
+  return bl.every(b => b.x === bl[0].x && b.w === bl[0].w) && im.x > bl[0].x && (s.texts || []).every(over);
+}
+/* has someone moved things by hand since the slide was set? (then the whole-lecture button skips it) */
+function movedByHand(s){
+  if (s.arr) return s.arr.sig !== slideGeomSig(s);
+  const z = s.bundle && s.bundle.zones && s.bundle.zones.visual_1, im = s.images[0];
+  if (z && im && (Math.abs(im.x + im.w / 2 - z.x - z.w / 2) > 6 || Math.abs(im.y + im.h / 2 - z.y - z.h / 2) > 6)) return true;
+  const bl = [...s.blocks].sort((a, b) => a.y - b.y), gaps = bl.slice(1).map((b, i) => b.y - bl[i].y - bl[i].h);
+  return Math.max(...gaps) - Math.min(...gaps) > 3;
+}
+function restoreArrangement(s){
+  if (!s || !s.arr) return;
+  s.boxes = { ...s.boxes };
+  for (const k of ['headline', 'callout']){
+    const now = { ...(s.boxes[k] || {}) }, was = s.arr.boxes[k] || {};
+    putGeom(now, was, ['x', 'y', 'w', 'fs']);
+    s.boxes[k] = now;
+  }
+  (s.blocks || []).forEach(b => { if (b.o0){ putGeom(b, b.o0, GEOM_BLOCK); delete b.o0; } });
+  (s.texts || []).forEach(t => { if (t.o0){ putGeom(t, t.o0, LOOK_TEXT); delete t.o0; } });
+  s.images.forEach((im, i) => {
+    if (im.o0) putGeom(im, im.o0, GEOM_IMG);
+    else if (i === 0) Object.assign(im, s.arr.img.oval ? pickGeom(s.arr.img, GEOM_IMG) : fitRect(im.w, im.h, s.arr.img));   // a picture swapped in since
+    if (!im.o0 && i === 0 && s.arr.img.oval && !im.cutout) im.oval = true;
+    delete im.o0; delete im.edge; delete im.focus;
+  });
+  delete s.arr;
+}
+/* what a photo holds and where: its shape, and how its detail is spread across and down */
+const _shots = new Map();
+async function photoShot(im){
+  const src = im.src, key = im.id + src.length + src.slice(-40);
+  if (_shots.has(key)) return _shots.get(key);
+  let r = null;
+  try {
+    const img = await loadForPixels(src), W = 96, H = Math.max(24, Math.round(96 * img.naturalHeight / img.naturalWidth));
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d'); x.drawImage(img, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, L = i => 0.3 * d[i * 4] + 0.6 * d[i * 4 + 1] + 0.1 * d[i * 4 + 2];
+    const col = new Array(W).fill(0), row = new Array(H).fill(0);
+    for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++){
+      const k = j * W + i, e = Math.abs(L(k + 1) - L(k - 1)) + Math.abs(L(k + W) - L(k - W));
+      const mid = 1.25 - 0.5 * Math.hypot(i / W - 0.5, j / H - 0.5);          // subjects tend to sit near the middle
+      col[i] += e * mid; row[j] += e * mid;
+    }
+    r = { aspect: img.naturalWidth / img.naturalHeight, col, row };
+  } catch (e) { return null; }
+  _shots.set(key, r);
+  return r;
+}
+/* the best crop of a photo into a w×h box: { focus 0-1 along the cropped side, kept: share of the detail inside } */
+function bestCrop(shot, w, h){
+  if (!shot) return { focus: 0.5, kept: 0 };
+  const wide = shot.aspect > w / h, line = wide ? shot.col : shot.row;
+  const n = Math.min(line.length, Math.max(1, Math.round(line.length * (wide ? w / h / shot.aspect : shot.aspect / (w / h)))));
+  const total = line.reduce((a, b) => a + b, 0) || 1;
+  let sum = line.slice(0, n).reduce((a, b) => a + b, 0), best = sum, at = 0;
+  for (let i = n; i < line.length; i++){ sum += line[i] - line[i - n]; if (sum > best){ best = sum; at = i - n + 1; } }
+  return { focus: line.length > n ? +(at / (line.length - n)).toFixed(2) : 0.5, kept: best / total };
+}
+const focusCss = im => { const f = im.focus != null ? im.focus : 0.5, p = Math.round(f * 100); return `${p}% ${p}%`; };   // only the cropped side moves
+/* where everything goes in an arrangement, or null if the words would not fit at about their present size */
+function planArrangement(s, kind){
+  const im = s.images[0], chart = !!im.cutout, bl = [...s.blocks].sort((a, b) => a.y - b.y);
+  const H0 = (s.boxes && s.boxes.headline) || {}, C0 = (s.boxes && s.boxes.callout) || {};
+  const hfs0 = H0.fs || 45, cfs0 = C0.fs || 27, plain = bl.find(b => !isExampleBlock(b)) || bl[0];
+  const f0 = plain.hfs / 30, fMin = Math.min(f0, Math.max(f0 * 0.9, 0.96));   // about 16pt on a 960-wide slide, or what it was
+  const headFit = (w, lines, min) => { let fs = hfs0; while (fs > min && blockLines(s.headline, fs, w, true, true) > lines) fs--; return blockLines(s.headline, fs, w, true, true) <= lines ? fs : 0; };
+  const callH = (w, fs) => s.callout ? Math.max(1, blockLines(s.callout, fs, w * 0.96, false, true)) * fs * 1.3 : 0;
+  const out = { blocks: new Map() };
+  const column = (x, W, top, bot) => {
+    for (let f = Math.min(1.12, f0 * 1.06); f >= fMin - 0.001; f -= 0.01){
+      const g = fitBlocks(bl, W, f, false), sum = g.reduce((t, r) => t + r.h, 0), gap = Math.min(30, (bot - top - sum) / (bl.length - 1));
+      if (gap < 11) continue;
+      let y = top;
+      bl.forEach((b, i) => { out.blocks.set(b, { x, y: Math.round(y), w: W, ...g[i] }); y += g[i].h + gap; });
+      return true;
+    }
+    return false;
+  };
+  if (kind === 'flip' && chart){
+    // the title and closing line stay; the chart, whole, changes sides with the points
+    const top = Math.min(...bl.map(b => b.y)), bot = s.callout ? (C0.y != null ? C0.y : 600) - 24 : 640;
+    out.img = fitRect(im.w, im.h, { x: 64, y: top + 8, w: 440, h: Math.max(200, bot - top - 16) });
+    return column(548, 668, top, bot) ? out : null;
+  }
+  if (chart) return null;
+  if (kind === 'flip'){
+    const x = FLIP_W + 50, w = 1280 - x - 62, hy = H0.y != null ? H0.y : 46, hfs = headFit(w, 2, 36);
+    if (!hfs) return null;
+    out.img = { x: 0, y: 0, w: FLIP_W, h: 720 };
+    out.headline = { x, y: hy, w, fs: hfs };
+    let bot = 645;
+    if (s.callout){
+      // one line if a slightly smaller size allows it, else two, kept above the slide number
+      let cfs = cfs0;
+      while (cfs > 23 && blockLines(s.callout, cfs, w * 0.95, false, true) > 1) cfs--;
+      if (blockLines(s.callout, cfs, w * 0.95, false, true) > 1) cfs = Math.min(cfs0, 26);
+      const n = blockLines(s.callout, cfs, w * 0.95, false, true);
+      if (n > 2) return null;
+      const cy = n > 1 ? Math.round(650 - 2 * cfs * 1.5) : (C0.y != null ? C0.y : 600);
+      out.callout = { x, y: cy, w, fs: cfs }; bot = cy - 24;
+    }
+    return column(x, w, Math.round(hy + blockLines(s.headline, hfs, w, true, true) * hfs * 1.14 + 20), bot) ? out : null;
+  }
+  if (kind === 'top'){
+    const facts = bl.filter(b => !isExampleBlock(b)), ex = bl.filter(isExampleBlock);
+    const cols = { 2: 2, 3: 3, 4: 2 }[facts.length];
+    if (!cols || ex.length > 1) return null;
+    const x = 80, w = 1120, gapX = 52, W = Math.round((w - gapX * (cols - 1)) / cols), hy = STRIP_H + 34, hfs = headFit(w, 1, 38);
+    if (!hfs) return null;
+    out.img = { x: 0, y: 0, w: 1280, h: STRIP_H };
+    out.headline = { x, y: hy, w, fs: hfs };
+    let bot = 650;
+    if (s.callout){
+      if (callH(w, cfs0) > cfs0 * 1.5) return null;
+      out.callout = { x, y: 604, w, fs: cfs0 }; bot = 582;
+    }
+    const top = Math.round(hy + hfs * 1.14 + 16);
+    for (let f = Math.min(1.12, f0 * 1.06); f >= fMin - 0.001; f -= 0.01){
+      const g = fitBlocks(facts, W, f, false), ge = fitBlocks(ex, w, f, false), rows = [];
+      for (let i = 0; i < facts.length; i += cols) rows.push(Math.max(...g.slice(i, i + cols).map(r => r.h)));
+      const n = rows.length + ex.length, sum = rows.reduce((a, b) => a + b, 0) + ge.reduce((t, r) => t + r.h, 0);
+      const gap = n > 1 ? Math.min(30, (bot - top - sum) / (n - 1)) : (bot - top - sum >= 0 ? 20 : -1);
+      if (gap < 13) continue;
+      let y = top;
+      rows.forEach((rh, r) => {
+        for (let c = 0; c < cols && r * cols + c < facts.length; c++){
+          const i = r * cols + c; out.blocks.set(facts[i], { x: x + c * (W + gapX), y: Math.round(y), w: W, ...g[i] });
+        }
+        y += rh + gap;
+      });
+      ex.forEach((b, i) => out.blocks.set(b, { x, y: Math.round(y), w, ...ge[i] }));
+      return out;
+    }
+  }
+  return null;
+}
+/* set a slide in an arrangement. false: it can't take that one (nothing is changed) */
+function arrangeSlide(s, kind, shot){
+  if (kind === 'original'){ restoreArrangement(s); return true; }
+  if (!canArrange(s)) return false;
+  const before = JSON.stringify(s);
+  restoreArrangement(s);
+  const plan = planArrangement(s, kind);
+  if (!plan){ const old = JSON.parse(before); for (const k of Object.keys(s)) delete s[k]; Object.assign(s, old); return false; }
+  const im = s.images[0], boxes = s.boxes || {};
+  s.arr = { kind, boxes: JSON.parse(JSON.stringify({ headline: pickGeom(boxes.headline || {}, ['x', 'y', 'w', 'fs']), callout: pickGeom(boxes.callout || {}, ['x', 'y', 'w', 'fs']) })),
+    img: { ...pickGeom(im, GEOM_IMG), oval: !!im.oval } };
+  s.boxes = { ...boxes };
+  for (const k of ['headline', 'callout']) if (plan[k]) s.boxes[k] = { ...(s.boxes[k] || {}), ...plan[k] };
+  for (const [b, g] of plan.blocks){ b.o0 = pickGeom(b, GEOM_BLOCK); Object.assign(b, g); }
+  im.o0 = pickGeom(im, GEOM_IMG);
+  Object.assign(im, plan.img);
+  if (!im.cutout){ im.edge = true; im.focus = bestCrop(shot, plan.img.w, plan.img.h).focus; }
+  // the photo's name goes along with it, into a corner
+  let y = kind === 'top' ? STRIP_H - 16 : im.cutout ? im.y + im.h + 6 : 720 - 30;
+  for (const t of [...(s.texts || [])].reverse()){
+    const fs = t.fs || 32, tw = t.w || Math.min(FLIP_W - 60, blockLines(t.text, fs, 1e6, false, true) && Math.ceil(_blkCtx.measureText(stripFill(t.text)).width) + 26);
+    t.o0 = pickGeom(t, LOOK_TEXT);
+    if (!im.cutout && !t.bg){ t.bg = 'rgba(12,20,30,0.78)'; t.color = '#ffffff'; }   // plain words get lost on a full-size photo
+    y -= Math.round(fs * 1.35 + (t.bg ? 16 : 0));
+    Object.assign(t, { x: Math.round(kind === 'top' ? 1280 - 28 - tw : 26), y });
+    y -= 8;
+  }
+  s.arr.sig = slideGeomSig(s);
+  return true;
+}
+/* mix up a whole lecture: each section opens as it was, then alternates, never the same way twice
+   running where the slides allow it. Always gives the same answer for the same lecture. */
+function chooseArrangements(deck, shots){
+  const picks = [];
+  let prevAnchor = null, prevIdx = -9;
+  deck.slides.forEach((s, i) => {
+    if (!canArrange(s)) return;
+    const first = !!s.anchor && s.anchor !== prevAnchor;
+    prevAnchor = s.anchor || null;
+    const o = { s, i, again: i === prevIdx + 1 && !first ? 10 : 2, cost: {} };   // a new section follows a pause at the board
+    prevIdx = i;
+    if (movedByHand(s)) o.cost[arrangeKind(s)] = 0;
+    else {
+      const t = JSON.parse(JSON.stringify(s)), im = s.images[0], shot = shots.get(im.id);
+      restoreArrangement(t);
+      o.cost.original = first ? 0 : 3;
+      if ((im.cutout || shot) && planArrangement(t, 'flip')) o.cost.flip = (first ? 6 : 0) + (im.cutout ? 0 : Math.max(0, 0.8 - bestCrop(shot, FLIP_W, 720).kept) * 4);
+      if (shot && !im.cutout && shot.aspect >= 1.3 && planArrangement(t, 'top')) o.cost.top = (first ? 6 : 0) + Math.max(0, 0.8 - bestCrop(shot, 1280, STRIP_H).kept) * 4;
+    }
+    picks.push(o);
+  });
+  let front = null;
+  for (const o of picks){
+    const next = {};
+    for (const k of Object.keys(o.cost)){
+      let best = front ? null : { c: 0, path: [] };
+      for (const q of Object.keys(front || {})){
+        const c = front[q].c + (q === k ? o.again : 0);
+        if (!best || c < best.c - 1e-9) best = { c, path: front[q].path };
+      }
+      next[k] = { c: best.c + o.cost[k], path: [...best.path, k] };
+    }
+    front = next;
+  }
+  const win = Object.values(front || {}).sort((a, b) => a.c - b.c)[0];
+  return picks.map((o, i) => ({ s: o.s, i: o.i, kind: win.path[i], fixed: Object.keys(o.cost).length === 1 && o.cost[win.path[i]] === 0 && movedByHand(o.s) }));
+}
+async function varyLayouts(){
+  if (!guardDeck()) return;
+  const d = state.deck, btn = $('#btn-vary');
+  btn.disabled = true;
+  try {
+    const shots = new Map();
+    await Promise.all(d.slides.filter(canArrange).map(async s => { const im = s.images[0]; if (!im.cutout) shots.set(im.id, await photoShot(im)); }));
+    if (state.deck !== d) return;
+    const picks = chooseArrangements(d, shots);
+    if (!picks.length){ toast('No slides here to vary: this works on lecture-bundle slides with a column of points and one picture', 6000); return; }
+    const todo = picks.filter(p => !p.fixed && p.kind !== arrangeKind(p.s));
+    if (!todo.length){ toast('This lecture is already varied. To change one slide, use Arrangement in the Layout tab', 5000); return; }
+    checkpoint();
+    todo.forEach(p => arrangeSlide(p.s, p.kind, shots.get(p.s.images[0].id)));
+    state.sel = null;
+    refreshAll(); renderLayoutPanel();
+    const n = k => picks.filter(p => arrangeKind(p.s) === k).length;
+    const waiting = picks.filter(p => !p.s.images[0].cutout && !shots.get(p.s.images[0].id)).length;
+    toast(`Layouts varied: ${n('flip')} flipped, ${n('top')} with the photo across the top, ${n('original')} as they were. Undo puts it all back` + (waiting ? `. ${waiting} photo${waiting > 1 ? 's haven’t' : ' hasn’t'} loaded yet, so those slides were left alone` : ''), 7000);
+  } finally { btn.disabled = false; }
+}
+async function chooseArrangement(kind){
+  const s = cur();
+  if (!s || kind === arrangeKind(s)) return;
+  const shot = kind === 'original' || s.images[0].cutout ? null : await photoShot(s.images[0]);
+  if (cur() !== s) return;
+  checkpoint();
+  if (!arrangeSlide(s, kind, shot)){
+    undoStack.pop(); updateToolbar();
+    toast(s.images[0].cutout && kind === 'top' ? 'A chart or cut-out would lose its edges in the strip, so it stays whole' : 'The words on this slide would have to shrink too much for that arrangement', 5000);
+    return;
+  }
+  state.sel = null;
+  refreshAll(); renderLayoutPanel();
+}
+/* the Arrangement choices at the top of the Layout tab */
+function arrangementCards(list, s){
+  if (!canArrange(s)) return;
+  list.appendChild(el('div', 'layout-note arr-head', '', 'Arrangement'));
+  for (const k of Object.keys(ARRANGE_NAMES)){
+    const card = el('div', 'layout-card' + (arrangeKind(s) === k ? ' current' : ''));
+    card.dataset.arr = k;
+    card.title = ARRANGE_NAMES[k];
+    card.innerHTML = layoutIcon(k === 'flip' ? 'figureLeft' : k === 'top' ? 'bandTop' : 'figureRight');
+    card.appendChild(el('div', 'lc-name', '', ARRANGE_NAMES[k]));
+    card.addEventListener('click', () => chooseArrangement(k));
+    list.appendChild(card);
+  }
+  const im = s.images[0];
+  if (im && im.edge){
+    const lab = el('label', 'field arr-crop', '', im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
+    const r = document.createElement('input');
+    r.type = 'range'; r.id = 'arr-focus'; r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
+    let marked = false;
+    r.addEventListener('input', () => { if (!marked){ checkpoint(); marked = true; } im.focus = +r.value / 100; renderEditor(); });
+    r.addEventListener('change', () => { marked = false; refreshAll(); });
+    lab.appendChild(r); list.appendChild(lab);
+  }
+  if (state.deck.slides.some(x => x.arr)){
+    const b = el('button', 'btn small arr-reset', '', 'Put every slide back to Original');
+    b.type = 'button';
+    b.addEventListener('click', () => { checkpoint(); state.deck.slides.forEach(restoreArrangement); state.sel = null; refreshAll(); renderLayoutPanel(); toast('Every slide is back to its original arrangement'); });
+    list.appendChild(b);
+  }
+  list.appendChild(el('div', 'layout-note arr-head', '', 'Other layouts'));
+}
+/* a photo set against the slide's edge: which side it takes, so the number, credit and frame keep clear of it */
+function edgePhoto(s){
+  const im = s.arr && s.images.find(m => m.edge && !m.cutout);
+  if (!im || im.x > 2 || im.y > 2) return null;
+  return im.h >= 716 && im.w < 900 ? { left: im.x + im.w, top: 0 } : im.w >= 1276 && im.h < 500 ? { left: 0, top: im.y + im.h } : null;
+}
+/* the visible part of an edge photo, cut to its box (PowerPoint can only crop to the middle) */
+async function cropToBox(src, w, h, focus){
+  try {
+    const img = await loadForPixels(src), W = img.naturalWidth, H = img.naturalHeight, k = Math.min(W / w, H / h);
+    const cw = w * k, ch = h * k, cv = document.createElement('canvas');
+    cv.width = Math.round(cw); cv.height = Math.round(ch);
+    cv.getContext('2d').drawImage(img, (W - cw) * focus, (H - ch) * focus, cw, ch, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', 0.9);
+  } catch (e) { return src; }
 }
 /* theme colours for a block's accent word */
 function blockColors(accent, pal, dark){
@@ -14115,9 +14454,11 @@ function wireUI(){
     refreshAll();
   });
   $('#btn-check').addEventListener('click', openDeckCheck);
+  $('#btn-vary').addEventListener('click', varyLayouts);
   $('#btn-relayout').addEventListener('click', () => {
     const s = cur(); if (!s) return;
     checkpoint();
+    restoreArrangement(s);
     s.annotations.forEach(a => { a.x = a.y = null; });
     if (isFillLayout(s)){
       // every spot's image back into its own zone; any extra images after them
