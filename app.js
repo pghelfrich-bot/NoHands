@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-23a';
+const APP_VERSION = '2026-12-24a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -5225,7 +5225,8 @@ function renderAnchor(root, slide, deck, pal, dark){
 }
 /* beside an edge photo the thin frame goes round the text side only */
 function edgeFrameCss(slide){
-  const e = edgePhoto(slide);
+  const e = edgePhoto(slide), band = wrapBand(slide);
+  if (band){ const a = band.y - 18, b = a + band.h, m = `linear-gradient(#000 ${a}px,transparent ${a}px,transparent ${b}px,#000 ${b}px)`; return `-webkit-mask-image:${m};mask-image:${m};`; }
   return !e ? '' : e.left ? `left:${e.left}px;border-left:none;border-radius:0 8px 8px 0;` : `top:${e.top}px;border-top:none;border-radius:0 0 8px 8px;`;
 }
 function renderFooter(root, slide, deck, pal, dark, opts){
@@ -8229,6 +8230,7 @@ async function askFindImage(s, op){
       if (!old.cutout && !im.cutout && !old.oval) Object.assign(im, { x: old.x, y: old.y, w: old.w, h: old.h });  // photos crop to fill the same box
       im.border = !!old.border || im.border; im.oval = !!old.oval; im.main = !!old.main;
       if (old.edge && !im.cutout) im.edge = true;
+      if (old.wrap) im.wrap = true;
       s.images.splice(s.images.indexOf(im), 1);
       s.images.splice(s.images.indexOf(old), 1, im);
       s.annotations.forEach(a => { if (a.img === old.id) a.img = im.id; });
@@ -9038,7 +9040,10 @@ async function figLibAddFile(file){
 function defaultImagePlacement(slide, natW, natH){
   const i = slide.images.length;
   // a new photo on a re-arranged slide takes the old one's place
-  if (slide.arr && i === 0) return slide.arr.kind === 'top' ? { x: 0, y: 0, w: 1280, h: STRIP_H, edge: true } : { x: 0, y: 0, w: FLIP_W, h: 720, edge: true };
+  if (slide.arr && slide.arr.kind === 'pictures'){
+    const c = (slide.arr.cells || []).find(c => !slide.images.some(m => m.wrap && Math.abs(m.x - c.x) < 8));
+    if (c) return { ...c, edge: true, wrap: true };
+  } else if (slide.arr && i === 0) return slide.arr.kind === 'top' ? { x: 0, y: 0, w: 1280, h: STRIP_H, edge: true } : { x: 0, y: 0, w: FLIP_W, h: 720, edge: true };
   if (slide.type === 'content'){
     const L = contentLayout(slide, { withImage: true });
     if (L.fullBleed && i === 0) return { x: 0, y: 0, w: 1280, h: 720 };
@@ -10003,6 +10008,12 @@ async function exportPPTX(opts = {}){
       const o = { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5, transparency: onBg ? 30 : (dark ? 55 : 80) };
       const L = e.left || 16, T0 = e.top || 16;
       const seg = (x, y, w, h) => sl.addShape('line', { x: I(x), y: I(y), w: I(w), h: I(h), line: o });
+      if (e.band){
+        const a = e.band.y, b = a + e.band.h;
+        for (const y of [16, 704]) seg(16, y, 1248, 0);
+        for (const x of [16, 1264]){ seg(x, 16, 0, a - 16); seg(x, b, 0, 704 - b); }
+        return;
+      }
       if (e.left) seg(L, 16, 1264 - L, 0); else seg(16, T0, 0, 704 - T0);
       seg(1264, T0, 0, 704 - T0); seg(L, 704, 1264 - L, 0);
       return;
@@ -10623,7 +10634,7 @@ async function exportPPTX(opts = {}){
     if (attrs.length)
       sl.addText('Photo: ' + [...new Set(attrs)].join(' · '), { x: I(edgeL + 84), y: I(footY), w: I(1000 - edgeL), h: I(24), fontSize: 7.5, color: dark ? '7E8FA0' : '8A98A6' });
     if (s.notes) sl.addNotes(s.notes);
-    addFrame(sl, dark, bgHere, edgePhoto(s));
+    addFrame(sl, dark, bgHere, wrapBand(s) ? { band: wrapBand(s) } : edgePhoto(s));
     } // end revStep inner loop (cinematic reveal)
   } // end deck.slides for-of
 
@@ -12800,7 +12811,7 @@ function flowBlocks(s){
    strip across the top, facts in two columns). Nothing here runs unless the teacher asks for it.
    The slide's own positions are kept (s.arr.boxes, s.arr.img, and .o0 on each block, label and
    picture), so 'original' is always a way back. */
-const ARRANGE_NAMES = { original: 'Original', flip: 'Flipped', top: 'Photo across the top' };
+const ARRANGE_NAMES = { original: 'Original', flip: 'Flipped', top: 'Photo across the top' }, WRAP_NAMES = { original: 'Original', pictures: 'With pictures' };
 const FLIP_W = 480, STRIP_H = 210;
 const pickGeom = (o, keys) => { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
 const GEOM_BLOCK = ['x', 'y', 'w', 'h', 'hfs', 'bfs'], GEOM_IMG = ['x', 'y', 'w', 'h'], GEOM_TEXT = ['x', 'y'], LOOK_TEXT = ['x', 'y', 'bg', 'color'];
@@ -12836,6 +12847,7 @@ function restoreArrangement(s){
   }
   (s.blocks || []).forEach(b => { if (b.o0){ putGeom(b, b.o0, GEOM_BLOCK); delete b.o0; } });
   (s.texts || []).forEach(t => { if (t.o0){ putGeom(t, t.o0, LOOK_TEXT); delete t.o0; } });
+  if (s.arr.kind === 'pictures'){ s.images = s.images.filter(m => !m.wrap); delete s.arr; return; }
   s.images.forEach((im, i) => {
     if (im.o0) putGeom(im, im.o0, GEOM_IMG);
     else if (i === 0) Object.assign(im, s.arr.img.oval ? pickGeom(s.arr.img, GEOM_IMG) : fitRect(im.w, im.h, s.arr.img));   // a picture swapped in since
@@ -12984,6 +12996,104 @@ function arrangeSlide(s, kind, shot){
   s.arr.sig = slideGeomSig(s);
   return true;
 }
+/* ---- the wrap up with pictures: each main point under a photo from its own section ----
+   A point belongs to the section whose running line says the same thing. The photos are small copies
+   (im.wrap), so the fact slides keep theirs and Original just takes the copies away. */
+const pointKey = t => stripFill(t || '').toLowerCase().replace(/^\s*\d+[.)]?\s+/, '').replace(/[^\p{L}\p{N}%]+/gu, ' ').trim();
+const wrapBlocks = s => [...(s.blocks || [])].sort((a, b) => a.y - b.y || a.x - b.x);
+/* the slides behind each point, or null if this isn't a wrap up of the slides before it */
+function wrapSections(s, deck){
+  if (!s || !deck || s.type !== 'content' || !s.fromTakeaway || s.say || s.roots) return null;
+  const bl = s.blocks || [], n = bl.length;
+  if (n < 2 || n > 5 || bl.some(b => b.style !== 'step' || b.body || b.pointer || !b.flowed || !(BLOCK_STEP_RE.exec(b.headline || '') || [])[2])) return null;
+  if ((s.arrows || []).length || (s.rings || []).length || (s.marks || []).length || (s.annotations || []).length || (s.texts || []).length) return null;
+  if (!s.arr && (s.images.length || bl.some(b => b.x !== bl[0].x || b.w !== bl[0].w))) return null;
+  const before = deck.slides.slice(0, Math.max(0, deck.slides.indexOf(s))), keys = wrapBlocks(s).map(b => pointKey(b.headline));
+  if (new Set(keys).size !== n) return null;
+  const secs = keys.map(k => before.filter(x => x.anchor && !x.fromTakeaway && pointKey(x.anchor) === k));
+  return secs.every(x => x.length) ? secs : null;
+}
+/* where the photos and words go, or null if the words would have to be too small. The words line up
+   with the title; the photos run off both sides. */
+function planWrap(s){
+  const bl = wrapBlocks(s), n = bl.length, H = (s.boxes && s.boxes.headline) || {}, C = (s.boxes && s.boxes.callout) || {};
+  const x0 = 80, gap = 24, pitch = (1200 - x0 + gap) / n, w = Math.floor(pitch - gap), hfs0 = H.fs || 45;
+  const top = Math.max(128, Math.round((H.y != null ? H.y : 43) + blockLines(s.headline, hfs0, H.w || 1136, true, true) * hfs0 * 1.12 + 26));
+  const end = (s.callout ? (C.y != null ? C.y : 590) - 26 : 650);
+  let fit = null;
+  for (let fs = 30; fs >= 24; fs--){
+    const tw = w - Math.round(fs * 1.55), txt = bl.map(b => BLOCK_STEP_RE.exec(b.headline)[2]);
+    if (txt.some(t => mathToPlainText(stripFill(t)).split(/\s+/).some(q => { blockLines(q, fs, 1e6, true, false); return _blkCtx.measureText(q).width > tw - 4; }))) continue;
+    const hs = txt.map(t => Math.round(Math.max(1.35, blockLines(t, fs, tw, true, false) * 1.2) * fs)), ph = Math.min(350, end - Math.max(...hs) - 26 - top);
+    if (ph >= 220) fit = { fs, hs, ph };
+    if (ph >= 290) break;
+  }
+  if (!fit) return null;
+  const y = top + fit.ph + 26, edge = i => i === 0 ? 0 : i === n ? 1280 : Math.round(x0 + pitch * i - gap / 2);
+  return { cells: bl.map((b, i) => ({ x: edge(i) + (i ? 2 : 0), y: top, w: edge(i + 1) - edge(i) - (i ? 2 : 0) - (i < n - 1 ? 2 : 0), h: fit.ph })),
+    blocks: bl.map((b, i) => [b, { x: Math.round(x0 + pitch * i), y, w, h: fit.hs[i], hfs: fit.fs }]) };
+}
+/* the picture for each point: its section's photo that crops best to the space, a chart only if there is no photo */
+async function planPictures(s, deck){
+  const secs = wrapSections(s, deck), was = JSON.parse(JSON.stringify(s));
+  if (!secs) return null;
+  restoreArrangement(was);
+  const plan = planWrap(was);
+  if (!plan) return { why: 'the points are too long to sit under pictures' };
+  const picks = await Promise.all(secs.map(async (list, i) => {
+    const all = list.flatMap(x => x.images.filter(m => m.src && !m.draw && !m.continued && !m.callback).map(im => ({ im, from: x })));
+    const isChart = m => m.cutout || m.graphic, c = plan.cells[i];
+    const shots = await Promise.all(all.map(async o => ({ ...o, chart: !!isChart(o.im), shot: await photoShot(o.im) })));
+    const ok = shots.filter(o => o.shot).map(o => ({ ...o, crop: bestCrop(o.shot, c.w, c.h) }));
+    for (const o of [...ok.filter(o => !o.chart).sort((a, b) => b.crop.kept - a.crop.kept), ...ok.filter(o => o.chart)]){
+      const src = await wrapCopy(o.im, c, o.chart);
+      if (src) return { ...o, src };
+    }
+    return null;
+  }));
+  const none = picks.findIndex(q => !q);
+  return none >= 0 ? { why: `no picture has loaded for “${secs[none][0].anchor}”` } : { picks };
+}
+/* a light copy of a picture for the wrap up: a photo scaled down, a chart set whole on a plain panel */
+async function wrapCopy(im, c, chart){
+  try {
+    const img = await loadForPixels((im.cutout && im.cutSrc) || im.src), W = img.naturalWidth, H = img.naturalHeight, cv = document.createElement('canvas'), x = cv.getContext('2d');
+    if (chart){
+      cv.width = c.w * 2; cv.height = c.h * 2;
+      x.fillStyle = '#f4f6fa'; x.fillRect(0, 0, cv.width, cv.height);
+      const k = Math.min(cv.width * 0.88 / W, cv.height * 0.88 / H);
+      x.drawImage(img, (cv.width - W * k) / 2, (cv.height - H * k) / 2, W * k, H * k);
+    } else {
+      const k = Math.min(1, Math.max(c.w / W, c.h / H) * 1.5);
+      cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+      x.drawImage(img, 0, 0, cv.width, cv.height);
+    }
+    return cv.toDataURL('image/jpeg', 0.82);
+  } catch (e) { return null; }
+}
+function pictureWrap(s, picks){
+  restoreArrangement(s);
+  const plan = planWrap(s), boxes = s.boxes || {};
+  if (!plan) return false;
+  s.arr = { kind: 'pictures', boxes: JSON.parse(JSON.stringify({ headline: pickGeom(boxes.headline || {}, ['x', 'y', 'w', 'fs']), callout: pickGeom(boxes.callout || {}, ['x', 'y', 'w', 'fs']) })), cells: plan.cells };
+  for (const [b, g] of plan.blocks){ b.o0 = pickGeom(b, GEOM_BLOCK); Object.assign(b, g); }
+  picks.forEach((q, i) => {
+    const im = { id: uid(), src: q.src, cutout: false, cutSrc: null, attr: {}, ...plan.cells[i], edge: true, wrap: true, focus: q.chart ? 0.5 : q.crop.focus };
+    const alt = imgAlt(q.from, q.im);
+    if (q.im.decorative) im.decorative = true;
+    else if (alt && !altLooksJunk(alt)){ im.desc = alt; im.descAI = true; im.altFor = imgFingerprint(im); }
+    if (plan.blocks[i][0].click) im.click = plan.blocks[i][0].click;      // a photo comes in with its point
+    s.images.push(im);
+  });
+  s.arr.sig = slideGeomSig(s);
+  return true;
+}
+/* the band of photos across a wrap up: the thin frame stops above it and starts again below */
+function wrapBand(s){
+  if (!s.arr || s.arr.kind !== 'pictures') return null;
+  const im = s.images.find(m => m.wrap && m.edge && !m.cutout && (m.x <= 2 || m.x + m.w >= 1278));
+  return im ? { y: im.y, h: im.h } : null;
+}
 /* mix up a whole lecture: each section opens as it was, then alternates, never the same way twice
    running where the slides allow it. Always gives the same answer for the same lecture. */
 function chooseArrangements(deck, shots){
@@ -13028,24 +13138,41 @@ async function varyLayouts(){
   try {
     const shots = new Map();
     await Promise.all(d.slides.filter(canArrange).map(async s => { const im = s.images[0]; if (!im.cutout) shots.set(im.id, await photoShot(im)); }));
+    // the wrap up: skip one that already has its pictures, or that has been moved around by hand
+    const wraps = [];
+    for (const s of d.slides){
+      if (arrangeKind(s) === 'pictures' || !wrapSections(s, d)) continue;
+      const bl = wrapBlocks(s), gaps = bl.slice(1).map((b, i) => b.y - bl[i].y - bl[i].h);
+      if (Math.max(...gaps) - Math.min(...gaps) <= 3) wraps.push({ s, plan: await planPictures(s, d) });
+    }
     if (state.deck !== d) return;
-    const picks = chooseArrangements(d, shots);
-    if (!picks.length){ toast('No slides here to vary: this works on lecture-bundle slides with a column of points and one picture', 6000); return; }
+    const picks = chooseArrangements(d, shots), ready = wraps.filter(w => w.plan && w.plan.picks), stuck = wraps.find(w => w.plan && w.plan.why);
+    const stuckMsg = stuck ? `. The wrap up stays as words: ${stuck.plan.why}` : '';
+    if (!picks.length && !ready.length){ toast(stuck ? 'Nothing to vary yet' + stuckMsg : 'No slides here to vary: this works on lecture-bundle slides with a column of points and one picture', 6000); return; }
     const todo = picks.filter(p => !p.fixed && p.kind !== arrangeKind(p.s));
-    if (!todo.length){ toast('This lecture is already varied. To change one slide, use Arrangement in the Layout tab', 5000); return; }
+    if (!todo.length && !ready.length){ toast('This lecture is already varied. To change one slide, use Arrangement in the Layout tab' + stuckMsg, stuck ? 7000 : 5000); return; }
     checkpoint();
+    const wrapped = ready.filter(w => pictureWrap(w.s, w.plan.picks)).length;
     todo.forEach(p => arrangeSlide(p.s, p.kind, shots.get(p.s.images[0].id)));
     state.sel = null;
     refreshAll(); renderLayoutPanel();
     const n = k => picks.filter(p => arrangeKind(p.s) === k).length;
     const waiting = picks.filter(p => !p.s.images[0].cutout && !shots.get(p.s.images[0].id)).length;
-    toast(`Layouts varied: ${n('flip')} flipped, ${n('top')} with the photo across the top, ${n('original')} as they were. Undo puts it all back` + (waiting ? `. ${waiting} photo${waiting > 1 ? 's haven’t' : ' hasn’t'} loaded yet, so those slides were left alone` : ''), 7000);
+    toast((todo.length ? `Layouts varied: ${n('flip')} flipped, ${n('top')} with the photo across the top, ${n('original')} as they were${wrapped ? ', and pictures on the wrap up' : ''}. Undo puts it all back` : 'Pictures added to the wrap up. Undo takes them off') + stuckMsg + (waiting ? `. ${waiting} photo${waiting > 1 ? 's haven’t' : ' hasn’t'} loaded yet, so those slides were left alone` : ''), 7000);
   } finally { btn.disabled = false; }
 }
 async function chooseArrangement(kind){
   const s = cur();
   if (!s || kind === arrangeKind(s)) return;
-  const shot = kind === 'original' || s.images[0].cutout ? null : await photoShot(s.images[0]);
+  if (kind === 'pictures'){
+    const d = state.deck, plan = await planPictures(s, d);
+    if (cur() !== s || state.deck !== d || !plan) return;
+    if (plan.why){ toast('This slide stays as words: ' + plan.why, 6000); return; }
+    checkpoint(); pictureWrap(s, plan.picks);
+    state.sel = null; refreshAll(); renderLayoutPanel();
+    return;
+  }
+  const shot = kind === 'original' || !s.images[0] || s.images[0].cutout ? null : await photoShot(s.images[0]);
   if (cur() !== s) return;
   checkpoint();
   if (!arrangeSlide(s, kind, shot)){
@@ -13058,22 +13185,23 @@ async function chooseArrangement(kind){
 }
 /* the Arrangement choices at the top of the Layout tab */
 function arrangementCards(list, s){
-  if (!canArrange(s)) return;
+  const wrap = arrangeKind(s) === 'pictures' || !!wrapSections(s, state.deck), names = wrap ? WRAP_NAMES : ARRANGE_NAMES;
+  if (!wrap && !canArrange(s)) return;
   list.appendChild(el('div', 'layout-note arr-head', '', 'Arrangement'));
-  for (const k of Object.keys(ARRANGE_NAMES)){
+  for (const k of Object.keys(names)){
     const card = el('div', 'layout-card' + (arrangeKind(s) === k ? ' current' : ''));
     card.dataset.arr = k;
-    card.title = ARRANGE_NAMES[k];
-    card.innerHTML = layoutIcon(k === 'flip' ? 'figureLeft' : k === 'top' ? 'bandTop' : 'figureRight');
-    card.appendChild(el('div', 'lc-name', '', ARRANGE_NAMES[k]));
+    card.title = names[k];
+    card.innerHTML = layoutIcon(k === 'flip' ? 'figureLeft' : k === 'top' ? 'bandTop' : k === 'pictures' ? 'gallery' : wrap ? 'statement' : 'figureRight');
+    card.appendChild(el('div', 'lc-name', '', names[k]));
     card.addEventListener('click', () => chooseArrangement(k));
     list.appendChild(card);
   }
-  const im = s.images[0];
-  if (im && im.edge){
-    const lab = el('label', 'field arr-crop', '', im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
+  const crops = s.images.filter((m, i) => m.edge && !m.cutout && (m.wrap || i === 0)).sort((a, b) => a.x - b.x);
+  for (const im of crops){
+    const lab = el('label', 'field arr-crop', '', im.wrap ? `Photo ${crops.indexOf(im) + 1} crop` : im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
     const r = document.createElement('input');
-    r.type = 'range'; r.id = 'arr-focus'; r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
+    r.type = 'range'; r.id = 'arr-focus' + (crops.indexOf(im) || ''); r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
     let marked = false;
     r.addEventListener('input', () => { if (!marked){ checkpoint(); marked = true; } im.focus = +r.value / 100; renderEditor(); });
     r.addEventListener('change', () => { marked = false; refreshAll(); });
