@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LectureFlow — image-first presentation builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230c2233'/><path d='M22 64 C 38 30, 62 30, 78 50' stroke='%2338bdf8' stroke-width='7' fill='none' stroke-linecap='round'/><circle cx='78' cy='50' r='8' fill='%232dd4bf'/></svg>">
-<link rel="stylesheet" href="styles.css?v=20261225a">
+<link rel="stylesheet" href="styles.css?v=20261226a">
 </head>
 <body>
 
@@ -169,6 +169,7 @@ Design: free-text notes
         </select>
       </label>
       <span class="spacer"></span>
+      <select id="bulk-move" title="Move the decks you've ticked into a folder" aria-label="Move selected decks to a folder" hidden></select>
       <button id="btn-bulk-access" class="btn ghost" hidden title="For each checked deck: re-describe every image (AI), then bundle the slides, the slides PDF and the accessible handout into one ZIP for Canvas">♿ Accessible export (0)</button>
       <button id="btn-bulk-delete" class="btn ghost danger" hidden title="Delete the decks you've checked">🗑 Delete selected (0)</button>
       <button id="btn-taste" class="btn ghost" title="Analyze the decks you've starred to learn your lecture-design taste">✨ Taste</button>
@@ -867,6 +868,6 @@ Design: free-text notes
 <div id="toast" hidden></div>
 
 <input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-<script src="app.js?v=20261225a"></script>
+<script src="app.js?v=20261226a"></script>
 </body>
 </html>
