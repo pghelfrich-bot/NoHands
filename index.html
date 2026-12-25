@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LectureFlow — image-first presentation builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230c2233'/><path d='M22 64 C 38 30, 62 30, 78 50' stroke='%2338bdf8' stroke-width='7' fill='none' stroke-linecap='round'/><circle cx='78' cy='50' r='8' fill='%232dd4bf'/></svg>">
-<link rel="stylesheet" href="styles.css?v=20261226a">
+<link rel="stylesheet" href="styles.css?v=20261227a">
 </head>
 <body>
 
@@ -20,6 +20,7 @@
     <button id="btn-redo" class="btn ghost" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>↷</button>
     <button id="btn-save" class="btn ghost" title="All changes saved" hidden>✓ Saved</button>
     <button id="btn-backup-resume" class="btn ghost backup-resume" title="The browser paused writing to your backup folder — click to allow it again" hidden>💾 Resume backup</button>
+    <button id="bundle-chip" class="btn ghost bundle-chip" title="Lectures loading in the background. Click to see them on the home screen" hidden></button>
     <button id="btn-course-back" class="btn ghost" hidden>🗓 Course</button>
     <button id="btn-decks"   class="btn ghost" title="Home — all your decks">Home</button>
     <button id="btn-outline" class="btn ghost" title="Paste a new outline">＋ Outline</button>
@@ -180,7 +181,7 @@ Design: free-text notes
       <button id="btn-home-course" class="btn ghost" title="Plan a whole semester with Claude from your textbook, then build each lecture with one click">🗓 Plan a course</button>
       <button id="btn-home-plan" class="btn ghost" title="Plan a whole lecture from a topic and your objectives">🧭 Plan a lecture</button>
       <button id="btn-figlib" class="btn ghost" title="Add your course textbook (PDF) once — its figures and captions are saved so Auto-fill checks the textbook before the web">📚 Textbook figures</button>
-      <button id="btn-home-bundle" class="btn primary" title="Open a Lecture Bundle (.html) from your planner chat: the outline, slide arrangement, text sizes and pictures in one file">📦 Open lecture bundle</button>
+      <button id="btn-home-bundle" class="btn primary" title="Open Lecture Bundles (.html) from your planner chat. Pick one to open it right away, or several to load them all in the background into this folder">📦 Open lecture bundles</button>
       <button id="btn-home-pptx" class="btn ghost" title="Import a PowerPoint (.pptx) directly into a built deck — keeps every image, moves the full text into speaker notes, adds a takeaway to each slide, then pick a theme to restyle (takeaways use your Anthropic API key)">📥 Import PowerPoint</button>
       <button id="btn-new-deck" class="btn primary">＋ New deck</button>
     </div>
@@ -861,13 +862,13 @@ Design: free-text notes
 <input type="file" id="file-figlib" accept=".pdf,application/pdf" hidden>
 <input type="file" id="file-plan-pdf" accept=".pdf,application/pdf" hidden>
 <input type="file" id="file-restore" accept=".zip,.json,application/zip,application/json" multiple hidden>
-<input type="file" id="file-bundle" accept=".html,.htm,text/html" hidden>
+<input type="file" id="file-bundle" accept=".html,.htm,text/html" multiple hidden>
 <input type="file" id="file-outline-pptx" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
 <input type="file" id="file-import" accept=".json,application/json" hidden>
 <input type="file" id="file-outline-batch" accept=".txt,.md,.markdown,.text,text/*" multiple hidden>
 <div id="toast" hidden></div>
 
 <input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-<script src="app.js?v=20261226a"></script>
+<script src="app.js?v=20261227a"></script>
 </body>
 </html>

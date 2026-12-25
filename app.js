@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-26a';
+const APP_VERSION = '2026-12-27a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -965,7 +965,7 @@ function updateSaveBtn(){
 
 async function saveDeckNow(){
   const d = state.deck;
-  if (!d) return;
+  if (!d || BUNDLE_WORKER) return;
   const here = folderHere();                  // a deck's first save files it in the folder it was made from
   try {
     await putDeck(d);
@@ -13877,15 +13877,16 @@ function applyBundleExtras(d, meta, lecture){
   }
 }
 
-async function importLectureBundle(file){
+let bundleLive = null;      // the lecture whose pictures are loading right now
+async function importLectureBundle(file, bg = null){
   let parsed;
   try { parsed = parseBundleHtml(await file.text()); }
-  catch (e){ toast('Could not read the bundle: ' + e.message, 9000); return null; }
+  catch (e){ if (bg) throw e; toast('Could not read the bundle: ' + e.message, 9000); return null; }
   const { outline, meta, lecture } = splitBundleOutline(parsed.outline);
   toast('Building the lecture from the bundle…', 4000);
   const deck = await buildPastedLecture(outline, { fill: false });
-  if (!deck) { toast('The bundle\'s outline had no slides.', 8000); return null; }
-  const d = state.deck;
+  if (!deck) { if (bg) throw new Error('its outline has no slides'); toast('The bundle\'s outline had no slides.', 8000); return null; }
+  const d = bundleLive = state.deck;
   const bySrc = n => d.slides.find(x => x.srcNum === n && !x.recap);
   checkpoint();
   for (const [n, m] of Object.entries(meta)){
@@ -13895,16 +13896,23 @@ async function importLectureBundle(file){
   if (d.slides.some(x => x.bundleRoadmap)) d.slides = d.slides.filter(x => !x.recap);
   let placed = 0, failed = 0;
   const credits = {};
-  let assetN = 0;
+  let assetN = 0, retries = 6;
   wikiBusy = false;
   for (const a of parsed.assets){
+    if (bg) await bg.step(parsed.assets.indexOf(a), parsed.assets.length, d.title);
     if (/^https?:/i.test(a.src || '')) toast(`Loading pictures… ${++assetN}`, 2500);
     if (/upload\.wikimedia\.org/i.test(a.src || '')) await sleepMs(250);
     const s = bySrc(a.slide);
     if (!s){ failed++; continue; }
     if (!s.bundle) s.bundle = { zones: {}, placement: '', visuals: {} };
     let ok = false;
-    try { ok = !!(await placeBundleAsset(s, a)); } catch (e){}
+    const web = /^https?:/i.test(a.src || '');
+    for (let go = 0; ; go++){
+      try { ok = !!(await (bg ? withinTime(placeBundleAsset(s, a), 90000, im => { s.images = s.images.filter(x => x !== im); }) : placeBundleAsset(s, a))); } catch (e){}
+      // nobody is waiting on a background import, so a busy picture site gets more chances
+      if (ok || !bg || !web || go > 1 || retries-- <= 0) break;
+      await sleepMs(go ? 12000 : 4000);
+    }
     if (ok) placed++;
     else {
       failed++;
@@ -13917,11 +13925,212 @@ async function importLectureBundle(file){
   // picture credits go into the speaker notes
   for (const s of d.slides) if (credits[s.id])
     s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');
+  bundleLive = null;
+  if (bg){ await measureDeckPictures(d); bg.done(d, placed, failed); return d; }
+  if (!state.deck || state.deck.id !== d.id){
+    // another lecture was opened meanwhile: save this one with its pictures (unless it was deleted)
+    const all = deckIndex(), e = all.find(x => x.id === d.id);
+    if (!e) return null;
+    await putDeck(d);
+    Object.assign(e, { title: d.title || 'Untitled deck', updated: Date.now(), count: d.slides.length });
+    saveIndex(all);
+    toast(`“${d.title}” has all its pictures now: ${placed} placed${failed ? `, ${failed} could not be placed` : ''}`, 6000);
+    return d;
+  }
   refreshAll();
   await saveDeckNow();
   toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
     + (failed ? `, ${failed} could not be placed (see each slide's speaker notes)` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
   return d;
+}
+
+/* resolves with p, or with null after ms (late(result) then tidies up if p finishes after all) */
+function withinTime(p, ms, late){
+  return new Promise((res, rej) => {
+    let out = false;
+    const t = setTimeout(() => { out = true; res(null); }, ms);
+    p.then(v => { clearTimeout(t); if (out){ if (v && late) late(v); } else res(v); }, e => { clearTimeout(t); rej(e); });
+  });
+}
+
+/* ================= several bundles at once =================
+   Each bundle is built by a hidden copy of LectureFlow (this page in an iframe, ?bundle-worker),
+   running the very same importer, one lecture at a time so picture sites aren't flooded. The copy
+   never writes to storage: it hands the finished lecture back and this page files it. Whatever is
+   open here can be edited, presented or closed meanwhile. Waiting bundles are kept in IndexedDB
+   and picked up again if the page is closed or reloaded before they are done. */
+const BUNDLE_WORKER = window !== window.parent && /[?&]bundle-worker\b/.test(location.search);
+const BUNDLE_JOB = 'lectureflow.bundlejob.';
+let bundleJobs = [];        // { id, name, folder, n, tries, text, status: waiting|working|failed, title, at, of, why }
+let bundleBatch = null;     // counts for the closing message
+let bundleRunning = false;
+
+/* inside the hidden copy: called by the page that owns it */
+async function runBundleJob(text, onStep){
+  let out = null;
+  await importLectureBundle({ text: async () => text }, {
+    step: async (i, of, title) => {
+      while (!navigator.onLine) await sleepMs(3000);    // offline: wait instead of losing pictures
+      onStep(i, of, title);
+    },
+    done: (d, placed, failed) => { out = { json: JSON.stringify(d), placed, failed }; }
+  });
+  return out;
+}
+
+const bundleJobKeep = j => IDB.set(BUNDLE_JOB + j.id, JSON.stringify({ id: j.id, name: j.name, folder: j.folder, n: j.n, tries: j.tries, text: j.text })).catch(() => {});
+const bundleJobDrop = j => IDB.del(BUNDLE_JOB + j.id).catch(() => {});
+
+async function queueBundles(files){
+  const folder = folderHere(), t = Date.now();
+  const list = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const jobs = [];
+  for (const [i, f] of list.entries()){
+    const j = { id: uid(), name: f.name.replace(/\.html?$/i, ''), folder, n: t + i, tries: 0, status: 'waiting' };
+    try {
+      j.text = await f.text();
+      j.title = (parseBundleHtml(j.text).outline.match(/^\s*#\s+(.+)$/m) || [])[1] || j.name;
+      await bundleJobKeep(j);
+    } catch (e){ j.status = 'failed'; j.why = /lecture-outline/.test(e.message) ? 'this file isn\'t a lecture bundle' : e.message; j.text = null; }
+    jobs.push(j);
+  }
+  bundleJobs.push(...jobs);
+  const n = jobs.filter(j => j.status === 'waiting').length;
+  showBundleJobs();
+  toast(n ? `${n} lecture${n === 1 ? ' is' : 's are'} loading in the background${folder ? ` into “${folderName(folder)}”` : ''}. You can keep working.` : 'Those files aren\'t lecture bundles', 6000);
+  runBundleQueue();
+}
+/* one page at a time does the loading, even with LectureFlow open in two tabs */
+function withBundleLock(fn, opts = {}){
+  return navigator.locks ? navigator.locks.request('lectureflow-bundles', opts, l => l && fn()) : fn();
+}
+async function runBundleQueue(){
+  if (bundleRunning) return;
+  bundleRunning = true;
+  const next = () => bundleJobs.find(j => j.status === 'waiting');
+  try {
+    while (next()) await withBundleLock(async () => {
+      let j;
+      while ((j = next())) await doBundleJob(j);
+    });
+  } finally { bundleRunning = false; }
+  const b = bundleBatch;
+  bundleBatch = null;
+  showBundleJobs();
+  if (b && b.made) toast(`${b.made} lecture${b.made === 1 ? ' is' : 's are'} ready, with ${b.placed} picture${b.placed === 1 ? '' : 's'}`
+    + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (see the speaker notes there)` : '')
+    + (bundleJobs.some(j => j.status === 'failed') ? '. Some files could not be loaded, see Home' : ''), 12000);
+}
+async function doBundleJob(j){
+  bundleBatch = bundleBatch || { made: 0, placed: 0, failed: 0, short: [] };
+  // already finished before a reload, or by another tab
+  if (deckIndex().some(e => e.id === j.id)){ bundleJobs = bundleJobs.filter(x => x !== j); await bundleJobDrop(j); showBundleJobs(); return; }
+  j.status = 'working'; j.at = 0; j.of = 0;
+  j.tries = (j.tries || 0) + 1;
+  await bundleJobKeep(j);
+  while (bundleLive) await sleepMs(500);      // let a bundle opened on its own finish first
+  showBundleJobs();
+  let frame;
+  try {
+    frame = await bundleFrame();
+    const r = await frame.contentWindow.runBundleJob(j.text, (at, of, title) => {
+      Object.assign(j, { at: at + 1, of, title: title || j.title });
+      showBundleJobs();
+    });
+    if (!bundleJobs.includes(j)) return;       // cancelled meanwhile
+    const d = JSON.parse(r.json);
+    d.id = j.id;                               // the job's own id, so a reload can't file it twice
+    await saveNewDeck(d, j.folder && folderName(j.folder) ? j.folder : null);
+    bundleJobs = bundleJobs.filter(x => x !== j);
+    await bundleJobDrop(j);
+    bundleBatch.made++; bundleBatch.placed += r.placed; bundleBatch.failed += r.failed;
+    if (r.failed) bundleBatch.short.push(d.title);
+    addDeckCard(d.id);
+  } catch (e){
+    console.warn('bundle', j.name, e);
+    j.status = 'failed'; j.why = e.message || 'something went wrong';
+  } finally {
+    if (frame) frame.remove();
+    showBundleJobs();
+  }
+}
+/* a fresh hidden copy for every lecture, so nothing piles up in memory */
+function bundleFrame(){
+  return new Promise((res, rej) => {
+    const f = document.createElement('iframe');
+    f.className = 'bundle-worker';
+    f.inert = true; f.tabIndex = -1; f.setAttribute('aria-hidden', 'true');
+    f.src = location.pathname + '?bundle-worker=1';
+    const t = setTimeout(() => { f.remove(); rej(new Error('the page took too long to start')); }, 60000);
+    f.addEventListener('load', async () => {
+      try { await f.contentWindow.bundleWorkerReady; clearTimeout(t); res(f); }
+      catch (e){ clearTimeout(t); f.remove(); rej(e); }
+    });
+    document.body.appendChild(f);
+  });
+}
+/* bundles left over from a page that was closed before they were done */
+async function resumeBundles(){
+  await withBundleLock(async () => {
+    const keys = (await IDB.keys()).filter(k => typeof k === 'string' && k.startsWith(BUNDLE_JOB));
+    const left = [];
+    for (const k of keys){
+      const j = JSON.parse(await IDB.get(k) || 'null');
+      if (!j || bundleJobs.some(x => x.id === j.id)) continue;
+      left.push({ ...j, title: (parseBundleHtml(j.text).outline.match(/^\s*#\s+(.+)$/m) || [])[1] || j.name,
+        ...(j.tries >= 4 ? { status: 'failed', why: 'it stopped several times' } : { status: 'waiting' }) });
+    }
+    left.sort((a, b) => a.n - b.n);
+    bundleJobs.unshift(...left);
+    const n = left.filter(j => j.status === 'waiting').length;
+    if (n) toast(`Picking up where it left off: ${n} lecture${n === 1 ? '' : 's'} still loading`, 5000);
+  }, { ifAvailable: true });
+  showBundleJobs();
+  runBundleQueue();
+}
+
+/* the little counter in the top bar, and a placeholder card per lecture on the home screen */
+function bundleJobText(j){
+  return j.status === 'failed' ? 'Could not load: ' + j.why
+    : j.status === 'waiting' ? 'Waiting its turn'
+    : j.of ? `Adding pictures: ${j.at} of ${j.of}` : 'Building the slides…';
+}
+function showBundleJobs(){
+  const chip = $('#bundle-chip'), busy = bundleJobs.filter(j => j.status !== 'failed'), now = busy.find(j => j.status === 'working');
+  chip.hidden = !busy.length;
+  if (busy.length) chip.textContent = `📦 ${busy.length} lecture${busy.length === 1 ? '' : 's'} loading` + (now && now.of ? ` · picture ${now.at} of ${now.of}` : '');
+  const grid = $('#home-grid');
+  if ($('#screen-home').hidden) return;
+  const show = bundleJobs.filter(j => homeFolder === 'all' || j.folder === homeFolder);
+  for (const c of [...grid.querySelectorAll('.bundle-job')]) if (!show.some(j => j.id === c.dataset.job)) c.remove();
+  if (show.length){ const none = grid.querySelector('.home-empty'); if (none) none.remove(); }
+  let after = null;
+  for (const j of show){
+    let c = grid.querySelector(`.bundle-job[data-job="${j.id}"]`);
+    if (!c){
+      c = el('div', 'deck-card bundle-job'); c.dataset.job = j.id;
+      c.append(el('div', 'bj-title'), el('div', 'bj-state'), el('div', 'bj-bar'), el('div', 'bj-acts'));
+      c.querySelector('.bj-bar').appendChild(el('i'));
+      if (after) after.after(c); else grid.prepend(c);
+    }
+    after = c;
+    if (c.dataset.status !== j.status){
+      c.dataset.status = j.status;
+      const acts = c.querySelector('.bj-acts'); acts.innerHTML = '';
+      const add = (label, title, fn) => { const b = el('button', 'btn ghost', '', label); b.type = 'button'; b.title = title; b.addEventListener('click', fn); acts.appendChild(b); };
+      if (j.status === 'failed' && j.text) add('Try again', 'Load this bundle again', () => { j.status = 'waiting'; j.tries = 0; showBundleJobs(); runBundleQueue(); });
+      add(j.status === 'failed' ? 'Dismiss' : 'Cancel', j.status === 'failed' ? 'Remove this notice' : 'Don\'t load this bundle', () => cancelBundleJob(j));
+    }
+    c.querySelector('.bj-title').textContent = j.title || j.name;
+    c.querySelector('.bj-state').textContent = bundleJobText(j);
+    c.querySelector('.bj-bar i').style.width = (j.status === 'working' && j.of ? Math.round(100 * j.at / j.of) : 0) + '%';
+  }
+}
+async function cancelBundleJob(j){
+  bundleJobs = bundleJobs.filter(x => x !== j);
+  await bundleJobDrop(j);
+  showBundleJobs();
+  if (!$('#home-grid').children.length) renderDeckGrid();
 }
 
 /* ---- course plan pasted from Claude.ai ---- */
@@ -14157,24 +14366,39 @@ function shownSelection(){
   return deckIndex().filter(e => homeSelected.has(e.id) && (homeFolder === 'all' || e.folder === homeFolder)).map(e => e.id);
 }
 
+function shownDecks(){
+  const idx = deckIndex();
+  return sortDecks(homeFolder !== 'all' ? idx.filter(e => e.folder === homeFolder) : idx);
+}
+/* slip one new card into the grid without redrawing it (a drag or an open menu isn't interrupted) */
+function addDeckCard(id){
+  if ($('#screen-home').hidden) return;
+  renderFolderList();
+  const list = shownDecks(), at = list.findIndex(e => e.id === id), grid = $('#home-grid');
+  if (at < 0) return;
+  const next = list.slice(at + 1).map(e => grid.querySelector(`.deck-card[data-id="${e.id}"]`)).find(Boolean);
+  grid.insertBefore(deckCard(list[at]), next || null);
+}
+
 function renderDeckGrid(){
   const grid = $('#home-grid');
   grid.innerHTML = '';
   $('#home-title').textContent = homeFolder === 'all' ? 'All decks' : (folderName(homeFolder) || 'Folder');
-  let idx = deckIndex();
-  if (homeFolder !== 'all') idx = idx.filter(e => e.folder === homeFolder);
-  idx = sortDecks(idx);
+  const idx = shownDecks();
   if (!idx.length){
     grid.appendChild(el('div', 'home-empty', '',
       homeFolder === 'all' ? 'No decks yet. Click “＋ New deck” to paste an outline.'
                            : 'This folder is empty. Drag a deck here, or use a card’s folder menu.'));
+    showBundleJobs();
     return;
   }
   for (const e of idx) grid.appendChild(deckCard(e));
+  showBundleJobs();
 }
 
 function deckCard(entry){
   const card = el('div', 'deck-card');
+  card.dataset.id = entry.id;
   card.draggable = true;
   card.addEventListener('dragstart', ev => {
     // grabbing one of the ticked decks brings the others with it
@@ -14229,7 +14453,8 @@ function deckCard(entry){
   body.appendChild(el('div', 'dc-meta', '',
     `${entry.count} slide${entry.count === 1 ? '' : 's'} · ${new Date(entry.updated).toLocaleDateString()}`));
   card.appendChild(body);
-  const open = async () => { const dk = await loadDeck(entry.id); if (dk) openDeck(dk); else toast('Could not load that deck'); };
+  // a lecture whose pictures are still arriving is opened live, not from its half-done saved copy
+  const open = async () => { const dk = bundleLive && bundleLive.id === entry.id ? bundleLive : await loadDeck(entry.id); if (dk) openDeck(dk); else toast('Could not load that deck'); };
   thumb.addEventListener('click', open);
   body.addEventListener('click', open);
 
@@ -14683,10 +14908,13 @@ function wireUI(){
   $('#btn-home-pptx').addEventListener('click', () => $('#file-outline-pptx').click());
   $('#btn-home-bundle').addEventListener('click', () => $('#file-bundle').click());
   $('#file-bundle').addEventListener('change', async e => {
-    const f = e.target.files && e.target.files[0];
+    const files = [...(e.target.files || [])];
     e.target.value = '';
-    if (f) await importLectureBundle(f);
+    // one bundle opens right away, as always; several load in the background
+    if (files.length === 1 && !bundleRunning && !bundleLive) await importLectureBundle(files[0]);
+    else if (files.length) await queueBundles(files);
   });
+  $('#bundle-chip').addEventListener('click', () => $('#btn-decks').click());
   const sortSel = $('#home-sort');
   if (sortSel){
     sortSel.value = homeSort;
@@ -15823,6 +16051,7 @@ async function init(){
   document.head.appendChild(st);
 
   wireUI();
+  if (BUNDLE_WORKER) return;                 // a hidden copy that only builds a bundle (see runBundleJob)
 
   // migrate any decks still in localStorage → IndexedDB (one-time, safe to re-run)
   await idbMigrate();
@@ -15845,9 +16074,10 @@ async function init(){
   } else {
     showScreen('outline');
   }
+  resumeBundles().catch(e => console.warn('bundles', e));
 }
 
-init();
+window.bundleWorkerReady = init();
 
 /* show which version is running (next to the LectureFlow name) */
 (() => { const v = document.getElementById('brand-ver'); if (v) v.textContent = 'v' + APP_VERSION; })();
