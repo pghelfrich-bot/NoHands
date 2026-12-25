@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-24a';
+const APP_VERSION = '2026-12-25a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -154,6 +154,8 @@ const SLIDE_CSS = `
 .slide .lf-img.photo img{object-fit:cover;border-radius:10px;box-shadow:0 16px 36px rgba(6,14,24,.35)}
 .slide .lf-img.bleed img{object-fit:cover;border-radius:0;box-shadow:none}
 .slide .lf-img.edge img{border-radius:0;box-shadow:none}
+.slide .lf-img.shape-pill{filter:drop-shadow(0 10px 20px rgba(6,14,24,.3))}
+.slide.arr-idea .lf-board-bottom{border-top:none;padding-top:0;font-style:normal!important;font-weight:700;line-height:1.2;text-wrap:balance;font-family:'Iowan Old Style','Palatino Linotype',Palatino,Georgia,'Times New Roman',serif}
 .slide .lf-img.cut img{object-fit:contain;filter:drop-shadow(0 16px 24px rgba(6,14,24,.38))}
 .slide .lf-img.bordered img{border:7px solid #fff;box-sizing:border-box;background:#fff}
 /* image roles: a "place / zoom-in" photo is an oval vignette with a white ring */
@@ -3974,6 +3976,7 @@ function renderSlide(slide, deck, opts = {}){
   }
 
   renderImages(root, slide, opts);
+  if (slide.arr) renderArrDecor(root, slide, pal, dark);
   if (cine) root.appendChild(el('div', 'lf-cinescrim'));
   if (slide.type === 'content' && root.dataset.conn && slide.images.length && slide.annotations.length){
     drawConnectors(root, slide, arrowColor(deck));
@@ -4267,7 +4270,7 @@ function renderContent(root, slide, deck, pal, dark, opts){
 
   // accent rule + headline
   const hbx = { ...L.headline, ...((slide.boxes && slide.boxes.headline) || {}) };
-  if (!slide.anchor) root.appendChild(el('div', '', `position:absolute;left:${hbx.x}px;top:${Math.max(deck.frame ? 22 : 6, hbx.y - 14)}px;
+  if (!slide.anchor) root.appendChild(el('div', '', `position:absolute;left:${arrangeKind(slide) === 'center' ? 613 : hbx.x}px;top:${Math.max(deck.frame ? 22 : 6, hbx.y - 14)}px;
     width:54px;height:5px;border-radius:3px;background:${pal.accent};z-index:5;`));
   appendBox(root, withSerif(mkBox(slide, 'headline', { ...L.headline, z: 5 },
     slide.headline || 'Slide headline', 'font-weight:650;line-height:1.14;', opts)));
@@ -4864,6 +4867,11 @@ function renderImages(root, slide, opts){
     if (back) node.appendChild(el('div', 'lf-back ' + back));
     // a set border (lecture bundles): crisp, its own width and colour
     if (edge) img.style.objectPosition = focusCss(im);
+    if (edge && im.shape){
+      node.classList.add('shaped', 'shape-' + im.shape);
+      node.appendChild(el('div', 'lf-rim', `position:absolute;inset:0;background:${im.shape === 'pill' ? '#ffffff' : 'var(--lf-accent)'};clip-path:path('${shapePath(im.shape, im.w, im.h)}');`));
+      img.style.position = 'relative'; img.style.clipPath = `path('${shapePath(im.shape, im.w, im.h, shapeRim(im))}')`;
+    }
     if (im.borderW != null && !im.cutout && !bleed && !edge)
       img.style.cssText = im.borderW ? `border:${im.borderW}px solid ${im.borderColor || '#ffffff'};box-sizing:border-box;background:${im.borderColor || '#ffffff'}`
         : 'border:none';
@@ -5220,12 +5228,36 @@ function renderAnchor(root, slide, deck, pal, dark){
   const node = el('div', 'lf-runanchor', `position:absolute;left:${p.x}px;top:${p.y}px;max-width:760px;z-index:7;`
     + `font-size:13px;font-weight:600;letter-spacing:.4px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`
     + `color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};opacity:.9;font-style:italic;`);
+  if (arrangeKind(slide) === 'center') Object.assign(node.style, { width: slide.boxes.headline.w + 'px', maxWidth: 'none', textAlign: 'center' });
   setMathContent(node, slide.anchor);
   root.appendChild(node);
 }
+/* what an arrangement draws besides the words and the photo: the closing line's panel, the story's line and dots */
+const panelFill = (pal, dark) => dark ? 'rgba(255,255,255,.08)' : pal.darkBg;
+function pathDots(slide){
+  const bl = (slide.blocks || []).filter(b => !isExampleBlock(b)).sort((a, b) => a.x - b.x);
+  return bl.map(b => ({ x: b.x, y: b.y - 30, click: b.click }));
+}
+function renderArrDecor(root, slide, pal, dark){
+  const a = slide.arr;
+  if (a.kind === 'idea' && a.panel && slide.callout){
+    root.classList.add('arr-idea');
+    root.appendChild(el('div', 'lf-ideapanel', `position:absolute;left:${a.panel.x}px;top:${a.panel.y}px;width:${a.panel.w}px;height:${a.panel.h}px;z-index:2;background:${panelFill(pal, dark)};`));
+  } else if (a.kind === 'path'){
+    const d = pathDots(slide);
+    if (!d.length) return;
+    root.appendChild(el('div', 'lf-pathline', `position:absolute;left:${d[0].x + 13}px;top:${d[0].y - 2}px;width:${1200 - d[0].x - 13}px;height:3px;z-index:3;background:var(--lf-accent);`));
+    for (const p of d){
+      const n = el('div', 'lf-pathdot', `position:absolute;left:${p.x}px;top:${p.y - 13}px;width:26px;height:26px;border-radius:50%;box-sizing:border-box;border:6px solid var(--lf-accent);background:${dark ? pal.darkSolid || '#101828' : '#ffffff'};z-index:4;`);
+      if (p.click) n.dataset.click = p.click;
+      root.appendChild(n);
+    }
+  }
+}
 /* beside an edge photo the thin frame goes round the text side only */
 function edgeFrameCss(slide){
-  const e = edgePhoto(slide), band = wrapBand(slide);
+  const e = edgePhoto(slide), band = wrapBand(slide), sh = slide.arr && slide.images.find(m => m.edge && !m.cutout && (m.shape === 'slant' || m.shape === 'circle'));
+  if (sh) return `clip-path:path(evenodd,'M-4 -4H1300V740H-4Z${shapePath(sh.shape, sh.w, sh.h, 0, sh.x - 16, sh.y - 16)}');`;
   if (band){ const a = band.y - 18, b = a + band.h, m = `linear-gradient(#000 ${a}px,transparent ${a}px,transparent ${b}px,#000 ${b}px)`; return `-webkit-mask-image:${m};mask-image:${m};`; }
   return !e ? '' : e.left ? `left:${e.left}px;border-left:none;border-radius:0 8px 8px 0;` : `top:${e.top}px;border-top:none;border-radius:0 0 8px 8px;`;
 }
@@ -6380,6 +6412,12 @@ function layoutIcon(key){
     case 'titleLeft': return svg(bar(10, 24, 70, 8, A) + bar(10, 38, 40, 4, T));
     case 'sectionCenter': return svg(`<text x="46" y="44" font-size="22" fill="${P}">01</text>` + bar(34, 30, 52, 7, A));
     case 'sectionLeft': return svg(`<text x="86" y="46" font-size="22" fill="${P}">01</text>` + bar(10, 30, 52, 7, A));
+    case 'arrChart': return svg(head(8, 6, 50) + `<rect x="8" y="18" width="58" height="42" fill="${IMG}"/>` + bar(14, 24, 44, 6, A) + bar(14, 35, 32, 6, A) + bar(14, 46, 18, 6, A) + tline(74, 24, 17) + tline(96, 24, 17) + tline(74, 42, 17) + tline(96, 42, 17));
+    case 'arrCircle': return svg(`<circle cx="114" cy="34" r="38" fill="${IMG}" stroke="${A}" stroke-width="2"/>` + head(8, 8, 52) + tline(8, 24, 48) + tline(8, 34, 44) + tline(8, 44, 48));
+    case 'arrIdea': return svg(img(0, 0, 42, 32) + `<rect x="0" y="32" width="42" height="36" fill="#2b3170"/>` + bar(6, 42, 28, 4, '#fff') + bar(6, 50, 22, 4, '#fff') + head(50, 8, 44) + tline(50, 24, 60) + tline(50, 34, 54) + tline(50, 44, 58));
+    case 'arrCenter': return svg(head(34, 6, 52) + `<rect x="44" y="18" width="32" height="40" rx="16" fill="${IMG}"/>` + tline(12, 26, 26) + tline(16, 46, 22) + tline(82, 26, 26) + tline(82, 46, 22));
+    case 'arrSlant': return svg(`<path d="M0 0H54L38 68H0Z" fill="${IMG}"/><path d="M54 0L38 68" stroke="${A}" stroke-width="2"/>` + head(62, 8, 44) + tline(60, 24, 50) + tline(57, 34, 50) + tline(54, 44, 50));
+    case 'arrPath': return svg(img(0, 0, 120, 22) + head(8, 27, 44) + `<line x1="12" y1="44" x2="112" y2="44" stroke="${A}" stroke-width="1.2"/>` + dot(12, 44) + dot(40, 44) + dot(68, 44) + dot(96, 44) + tline(9, 54, 20) + tline(37, 54, 20) + tline(65, 54, 20) + tline(93, 54, 20));
     case 'takeawayCenter': return svg(bar(20, 28, 80, 7, A) + bar(34, 40, 52, 4, T));
     case 'takeawayQuote': return svg(`<text x="14" y="32" font-size="22" fill="${A}">“</text>` + bar(24, 26, 74, 7, T) + bar(32, 38, 58, 5, T));
     case 'roadmapAuto': return svg(dot(24, 34) + dot(60, 34) + dot(96, 34) + `<line x1="28" y1="34" x2="56" y2="34" stroke="${A}" stroke-width="1.2"/><line x1="64" y1="34" x2="92" y2="34" stroke="${A}" stroke-width="1.2"/>`);
@@ -8230,6 +8268,7 @@ async function askFindImage(s, op){
       if (!old.cutout && !im.cutout && !old.oval) Object.assign(im, { x: old.x, y: old.y, w: old.w, h: old.h });  // photos crop to fill the same box
       im.border = !!old.border || im.border; im.oval = !!old.oval; im.main = !!old.main;
       if (old.edge && !im.cutout) im.edge = true;
+      if (old.shape && !im.cutout) im.shape = old.shape;
       if (old.wrap) im.wrap = true;
       s.images.splice(s.images.indexOf(im), 1);
       s.images.splice(s.images.indexOf(old), 1, im);
@@ -9043,6 +9082,9 @@ function defaultImagePlacement(slide, natW, natH){
   if (slide.arr && slide.arr.kind === 'pictures'){
     const c = (slide.arr.cells || []).find(c => !slide.images.some(m => m.wrap && Math.abs(m.x - c.x) < 8));
     if (c) return { ...c, edge: true, wrap: true };
+  } else if (slide.arr && slide.arr.spot && i === 0){
+    if (slide.arr.kind === 'chart') return fitRect(natW, natH, slide.arr.spot);
+    return { ...slide.arr.spot, edge: true, ...(SHAPES[slide.arr.kind] ? { shape: SHAPES[slide.arr.kind] } : {}) };
   } else if (slide.arr && i === 0) return slide.arr.kind === 'top' ? { x: 0, y: 0, w: 1280, h: STRIP_H, edge: true } : { x: 0, y: 0, w: FLIP_W, h: 720, edge: true };
   if (slide.type === 'content'){
     const L = contentLayout(slide, { withImage: true });
@@ -10008,6 +10050,14 @@ async function exportPPTX(opts = {}){
       const o = { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5, transparency: onBg ? 30 : (dark ? 55 : 80) };
       const L = e.left || 16, T0 = e.top || 16;
       const seg = (x, y, w, h) => sl.addShape('line', { x: I(x), y: I(y), w: I(w), h: I(h), line: o });
+      if (e.shaped){
+        // stop where the photo's edge crosses the frame
+        const m = e.shaped, at = y => m.x + m.w * (1 - (1 - SLANT_K) * (y - m.y) / m.h), R = m.h * CIRCLE_K, dy = y => y - m.y - m.h / 2;
+        const cut = y => m.x + R - Math.sqrt(Math.max(0, R * R - dy(y) ** 2));
+        for (const y of [16, 704]) m.shape === 'slant' ? seg(at(y), y, 1264 - at(y), 0) : seg(16, y, Math.min(1264, cut(y)) - 16, 0);
+        seg(m.shape === 'slant' ? 1264 : 16, 16, 0, 688);
+        return;
+      }
       if (e.band){
         const a = e.band.y, b = a + e.band.h;
         for (const y of [16, 704]) seg(16, y, 1248, 0);
@@ -10225,7 +10275,7 @@ async function exportPPTX(opts = {}){
         const hbo = boxObj('headline');
         const HB = { x: hbo.x != null ? hbo.x : L.headline.x, y: hbo.y != null ? hbo.y : L.headline.y,
           w: hbo.w || L.headline.w, fs: hbo.fs ? hbo.fs / TS : L.headline.fs };
-        if (!s.anchor) rule(HB.x, Math.max(deck.frame ? 22 : 6, HB.y - 14), 54);
+        if (!s.anchor) rule(arrangeKind(s) === 'center' ? 613 : HB.x, Math.max(deck.frame ? 22 : 6, HB.y - 14), 54);
         T(s.headline || '', { x: I(HB.x), y: I(HB.y), w: I(HB.w), h: I(110),
           fontFace: SERIF, fontSize: pt(HB.fs * TS), bold: true, valign: 'top', align: boxAlign('headline'),
           ...((s.blocks || []).length ? { margin: 0 } : {}), ...colorOpts(hbo) });
@@ -10398,9 +10448,15 @@ async function exportPPTX(opts = {}){
             const cfs = cb.fs ? cb.fs : (L.callout.fs || 18) * TS;
             if (L.callout.board){
               // the same thin line above the words as on screen
+              if (arrangeKind(s) === 'idea' && s.arr.panel){
+                const pn = s.arr.panel, n = blockLines(s.callout, cfs, cw * 0.94, true, true);
+                sl.addShape('rect', { x: I(pn.x), y: I(pn.y), w: I(pn.w), h: I(pn.h), fill: dark ? { color: 'FFFFFF', transparency: 92 } : { color: C(pal.darkSolid || '#101828') }, line: { type: 'none' } });
+                T(s.callout, { x: I(cx), y: I(pn.y + 12), w: I(cw), h: I(pn.h - 24), valign: 'middle', margin: 0, fontFace: SERIF, bold: true, fontSize: pt(cfs * 0.96), align: boxAlign('callout'), ...colorOpts(cb) });
+              } else {
               sl.addShape('rect', { x: I(cx), y: I(cy), w: I(cw), h: I(3), fill: { color: accBar } });
               T(s.callout, { x: I(cx), y: I(cy + 17), w: I(cw), h: I(Math.max(40, cfs * 1.6)), valign: 'top', margin: 0, italic: !!cb.italic,
                 bold: cb.weight ? cb.weight >= 600 : true, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
+              }
             } else {
             sl.addShape('rect', { x: I(cx), y: I(cy), w: I(4), h: I(Math.max(40, cfs * 1.6)), fill: { color: accBar } });
             T(s.callout, { x: I(cx + 12), y: I(cy), w: I(cw - 16), h: I(Math.max(40, cfs * 1.6)), valign: 'top', italic: cb.italic != null ? !!cb.italic : true,
@@ -10447,7 +10503,9 @@ async function exportPPTX(opts = {}){
       const data = (im.cutout && im.cutSrc) ? im.cutSrc : im.src;
       if (!data.startsWith('data:')) continue;
       const alt = imgAlt(s, im);
-      if (im.edge && !im.cutout){
+      if (im.edge && im.shape && !im.cutout){
+        sl.addImage({ data: await shapeToPNG(data, im, im.shape === 'pill' ? '#ffffff' : (dark ? pal.accent : pal.accentInk || pal.accent)), altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h) });
+      } else if (im.edge && !im.cutout){
         sl.addImage({ data: await cropToBox(data, im.w, im.h, im.focus != null ? im.focus : 0.5), altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h) });
       } else if (im.oval && !im.cutout){
         // oval vignette: white ring behind, photo cropped to an ellipse inside it
@@ -10538,10 +10596,16 @@ async function exportPPTX(opts = {}){
       }
     });
     curClick = null;
+    if (arrangeKind(s) === 'path'){
+      const d = pathDots(s), col = C(dark ? pal.accent : pal.accentInk || pal.accent);
+      if (d.length) sl.addShape('line', { x: I(d[0].x + 13), y: I(d[0].y), w: I(1200 - d[0].x - 13), h: 0, line: { color: col, width: 2.25 } });
+      for (const q of d){ curClick = q.click || null; sl.addShape('ellipse', { x: I(q.x + 3), y: I(q.y - 10), w: I(20), h: I(20), fill: { color: dark ? C(pal.darkSolid || '#101828') : 'FFFFFF' }, line: { color: col, width: 4.5 } }); }
+      curClick = null;
+    }
     // the running anchor line beside the headline's accent rule
     if (s.anchor){
       const ap = anchorPos(s);
-      T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(760), h: I(26), fontSize: 10, bold: true, italic: true,
+      T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(arrangeKind(s) === 'center' ? s.boxes.headline.w : 760), h: I(26), ...(arrangeKind(s) === 'center' ? { align: 'center' } : {}), fontSize: 10, bold: true, italic: true,
         color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), valign: 'top', shadow: undefined, ...((s.blocks || []).length ? { margin: 0 } : {}) });
     }
 
@@ -10554,7 +10618,8 @@ async function exportPPTX(opts = {}){
       const autoW = Math.min(TEXT_AUTO_MAX, Math.max(40, Math.round((t.text || ' ').length * fs * 0.56)));
       const w = t.w != null ? t.w : autoW;
       const charsPerLine = Math.max(4, Math.floor(w / (fs * 0.56)));
-      const lines = Math.max(1, Math.ceil((t.text || ' ').length / charsPerLine));
+      // a photo's name tag on an arranged slide was measured when it was placed
+      const lines = t.o0 ? Math.max(1, blockLines(t.text, fs, w, false, true)) : Math.max(1, Math.ceil((t.text || ' ').length / charsPerLine));
       T(t.text, { x: I(t.x), y: I(t.y), w: I(w), h: I(lines * fs * 1.3 + 10),
         fontSize: pt(fs), bold: true, italic: !!t.italic, valign: 'top', align: t.align, ...colorOpts(t),
         ...(t.bg && /rgba/.test(t.bg) ? { fill: fillOf(t.bg) } : {}) });
@@ -10634,7 +10699,8 @@ async function exportPPTX(opts = {}){
     if (attrs.length)
       sl.addText('Photo: ' + [...new Set(attrs)].join(' · '), { x: I(edgeL + 84), y: I(footY), w: I(1000 - edgeL), h: I(24), fontSize: 7.5, color: dark ? '7E8FA0' : '8A98A6' });
     if (s.notes) sl.addNotes(s.notes);
-    addFrame(sl, dark, bgHere, wrapBand(s) ? { band: wrapBand(s) } : edgePhoto(s));
+    const shaped = s.arr && s.images.find(m => m.edge && !m.cutout && (m.shape === 'slant' || m.shape === 'circle'));
+    addFrame(sl, dark, bgHere, shaped ? { shaped } : wrapBand(s) ? { band: wrapBand(s) } : edgePhoto(s));
     } // end revStep inner loop (cinematic reveal)
   } // end deck.slides for-of
 
@@ -12811,7 +12877,22 @@ function flowBlocks(s){
    strip across the top, facts in two columns). Nothing here runs unless the teacher asks for it.
    The slide's own positions are kept (s.arr.boxes, s.arr.img, and .o0 on each block, label and
    picture), so 'original' is always a way back. */
-const ARRANGE_NAMES = { original: 'Original', flip: 'Flipped', top: 'Photo across the top' }, WRAP_NAMES = { original: 'Original', pictures: 'With pictures' };
+const ARRANGE_NAMES = { original: 'Original', flip: 'Flipped', top: 'Photo across the top', chart: 'Chart first', circle: 'Big circle', idea: 'Big idea panel', center: 'Center stage', slant: 'Slanted edge', path: 'Story path' };
+const ARRANGE_ICONS = { original: 'figureRight', flip: 'figureLeft', top: 'bandTop', chart: 'arrChart', circle: 'arrCircle', idea: 'arrIdea', center: 'arrCenter', slant: 'arrSlant', path: 'arrPath' };
+const CHART_KINDS = ['original', 'flip', 'chart'], SHAPES = { circle: 'circle', slant: 'slant', center: 'pill' };
+/* a shaped photo's outline inside its own w×h box, drawn in by `i` (the coloured rim is the gap between 0 and i).
+   The same path clips it on screen and cuts it out for PowerPoint. */
+function shapePath(kind, w, h, i = 0, dx = 0, dy = 0){
+  const n = v => +v.toFixed(1);
+  if (kind === 'slant') return `M${n(dx)} ${n(dy)}H${n(dx + w - i)}L${n(dx + w * SLANT_K - i)} ${n(dy + h)}H${n(dx)}Z`;
+  if (kind === 'circle'){ const R = h * CIRCLE_K, r = R - i; return `M${n(dx + i)} ${n(dy + h / 2)}a${n(r)} ${n(r)} 0 1 1 ${n(2 * r)} 0a${n(r)} ${n(r)} 0 1 1 ${n(-2 * r)} 0Z`; }
+  const r = Math.min(w, h) / 2 - i, W = w - 2 * i - 2 * r, H = h - 2 * i - 2 * r, a = `a${n(r)} ${n(r)} 0 0 1 `;
+  return `M${n(dx + i + r)} ${n(dy + i)}h${n(W)}${a}${n(r)} ${n(r)}v${n(H)}${a}${n(-r)} ${n(r)}h${n(-W)}${a}${n(-r)} ${n(-r)}v${n(-H)}${a}${n(r)} ${n(-r)}Z`;
+}
+const SLANT_K = 0.714, CIRCLE_K = 0.528;      // how far the slant leans in; the circle's radius against the slide's height
+const shapeRim = im => im.shape === 'pill' ? 5 : 10;
+const LOOK_BOX = ['align', 'color', 'weight', 'italic'];
+const WRAP_NAMES = { original: 'Original', pictures: 'With pictures' };
 const FLIP_W = 480, STRIP_H = 210;
 const pickGeom = (o, keys) => { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
 const GEOM_BLOCK = ['x', 'y', 'w', 'h', 'hfs', 'bfs'], GEOM_IMG = ['x', 'y', 'w', 'h'], GEOM_TEXT = ['x', 'y'], LOOK_TEXT = ['x', 'y', 'bg', 'color'];
@@ -12843,16 +12924,17 @@ function restoreArrangement(s){
   for (const k of ['headline', 'callout']){
     const now = { ...(s.boxes[k] || {}) }, was = s.arr.boxes[k] || {};
     putGeom(now, was, ['x', 'y', 'w', 'fs']);
+    if (s.arr.look) putGeom(now, s.arr.look[k] || {}, LOOK_BOX);
     s.boxes[k] = now;
   }
-  (s.blocks || []).forEach(b => { if (b.o0){ putGeom(b, b.o0, GEOM_BLOCK); delete b.o0; } });
+  (s.blocks || []).forEach(b => { if (b.o0){ putGeom(b, b.o0, GEOM_BLOCK); if (b.o0.align) b.align = b.o0.align; delete b.o0; } });
   (s.texts || []).forEach(t => { if (t.o0){ putGeom(t, t.o0, LOOK_TEXT); delete t.o0; } });
   if (s.arr.kind === 'pictures'){ s.images = s.images.filter(m => !m.wrap); delete s.arr; return; }
   s.images.forEach((im, i) => {
     if (im.o0) putGeom(im, im.o0, GEOM_IMG);
     else if (i === 0) Object.assign(im, s.arr.img.oval ? pickGeom(s.arr.img, GEOM_IMG) : fitRect(im.w, im.h, s.arr.img));   // a picture swapped in since
     if (!im.o0 && i === 0 && s.arr.img.oval && !im.cutout) im.oval = true;
-    delete im.o0; delete im.edge; delete im.focus;
+    delete im.o0; delete im.edge; delete im.focus; delete im.shape;
   });
   delete s.arr;
 }
@@ -12914,7 +12996,128 @@ function planArrangement(s, kind){
     out.img = fitRect(im.w, im.h, { x: 64, y: top + 8, w: 440, h: Math.max(200, bot - top - 16) });
     return column(548, 668, top, bot) ? out : null;
   }
+  const facts = bl.filter(b => !isExampleBlock(b)), ex = bl.filter(isExampleBlock), hy0 = H0.y != null ? H0.y : 46, cy0 = C0.y != null ? C0.y : 600;
+  const stepF = fn => { for (let f = Math.min(1.12, f0 * 1.06); f >= fMin - 0.001; f -= 0.01) if (fn(f)) return out; return null; };
+  const max = a => Math.max(0, ...a);
+  if (kind === 'chart'){
+    // the chart is the slide: large on the left, the facts in a grid beside it
+    if (!chart || facts.length < 3 || facts.length > 4 || ex.length > 1) return null;
+    const top = Math.round(hy0 + blockLines(s.headline, hfs0, H0.w || 1136, true, true) * hfs0 * 1.14 + 22), bot = s.callout ? cy0 - 22 : 645;
+    return stepF(f => {
+      const ge = fitBlocks(ex, 1120, f, false), eh = ex.length ? ge[0].h + 16 : 0, end = bot - eh;
+      for (const [cols, x, W] of facts.length === 4 ? [[2, 668, 256], [2, 632, 276]] : [[1, 700, 520]]){
+        const g = fitBlocks(facts, W, f, false), rows = [];
+        if (cols === 2 && facts.some((b, i) => blockLines(b.headline, g[i].hfs * (b.style === 'stat' ? 1.12 : 1), W, true, true) > 2)) continue;
+        for (let i = 0; i < facts.length; i += cols) rows.push(max(g.slice(i, i + cols).map(r => r.h)));
+        const gap = Math.min(44, (end - top - rows.reduce((a, b) => a + b, 0)) / (rows.length - 1));
+        if (gap < 14) continue;
+        const used = rows.reduce((a, b) => a + b, 0) + gap * (rows.length - 1);
+        let y = top + (end - top - used) / 2;
+        rows.forEach((rh, r) => { for (let c = 0; c < cols && r * cols + c < facts.length; c++){ const i = r * cols + c; out.blocks.set(facts[i], { x: x + c * (W + 30), y: Math.round(y), w: W, ...g[i] }); } y += rh + gap; });
+        ex.forEach((b, i) => out.blocks.set(b, { x: 80, y: Math.round(bot - ge[i].h), w: 1120, ...ge[i] }));
+        out.img = fitRect(im.w, im.h, { x: 60, y: top + 8, w: x - 104, h: end - top - 18 });
+        return out.img.w * out.img.h > im.w * im.h * 1.15;      // only worth it if the chart really grows
+      }
+      return false;
+    });
+  }
   if (chart) return null;
+  if (kind === 'circle'){
+    // a huge round photo running off the right edge; words keep clear of its curve
+    const R = 720 * CIRCLE_K, X = 1280 - 454, curve = y => X + R - Math.sqrt(Math.max(0, R * R - (y - 360) ** 2));
+    let w = Math.round(curve(hy0 + hfs0 * 1.2) - 80 - 26), hfs = headFit(w * 0.93, 1, 40);
+    if (!hfs){ w = Math.round(curve(hy0 + hfs0 * 2.35) - 80 - 26); hfs = headFit(w, 2, 36); }
+    if (!hfs) return null;
+    out.img = { x: X, y: 0, w: 454, h: 720 };
+    out.headline = { x: 80, y: hy0, w, fs: hfs };
+    let bot = 645;
+    if (s.callout){
+      const cw = Math.min(840, Math.round(curve(cy0) - 80 - 30));
+      let cfs = cfs0; while (cfs > 23 && blockLines(s.callout, cfs, cw * 0.95, false, true) > 1) cfs--;
+      if (blockLines(s.callout, cfs, cw * 0.95, false, true) > 1) return null;
+      out.callout = { x: 80, y: cy0, w: cw, fs: cfs }; bot = cy0 - 24;
+    }
+    return column(80, X - 80 - 32, Math.round(hy0 + blockLines(s.headline, hfs, w, true, true) * hfs * 1.14 + 20), bot) ? out : null;
+  }
+  if (kind === 'idea'){
+    // the closing line, large on a dark panel under the photo
+    if (!s.callout || hasFill(s.callout) || !(contentLayout(s).callout || {}).board) return null;
+    const PW = 430, PH = 330, x = PW + 54, w = 1280 - x - 62, hfs = headFit(w, 2, 36), cw = PW - 84;
+    let cfs = 40; while (cfs > 27 && blockLines(s.callout, cfs, cw * 0.94, true, true) * cfs * 1.2 > 300) cfs--;
+    const ch = blockLines(s.callout, cfs, cw * 0.94, true, true) * cfs * 1.2;
+    if (!hfs || ch > 300) return null;
+    out.img = { x: 0, y: 0, w: PW, h: PH };
+    out.panel = { x: 0, y: PH, w: PW, h: 720 - PH };
+    out.headline = { x, y: hy0, w, fs: hfs };
+    out.callout = { x: 42, y: Math.round(PH + (720 - PH - ch) / 2), w: cw, fs: cfs, color: '#ffffff', align: 'left' };
+    return column(x, w, Math.round(hy0 + blockLines(s.headline, hfs, w, true, true) * hfs * 1.14 + 24), 640) ? out : null;
+  }
+  if (kind === 'center'){
+    // one thing, seen from its sides: the photo in the middle, facts left and right of it
+    if (facts.length !== 4 || ex.length > 1) return null;
+    const hfs = headFit(1120, 1, 38), W = 366;
+    if (!hfs) return null;
+    out.headline = { x: 80, y: hy0, w: 1120, fs: hfs, align: 'center' };
+    let bot = 645;
+    if (s.callout){
+      let cfs = cfs0; while (cfs > 23 && blockLines(s.callout, cfs, 900, false, true) > 1) cfs--;
+      if (blockLines(s.callout, cfs, 900, false, true) > 1) return null;
+      out.callout = { x: 160, y: cy0, w: 960, fs: cfs, align: 'center' }; bot = cy0 - 20;
+    }
+    const top = Math.round(hy0 + hfs * 1.14 + 22);
+    return stepF(f => {
+      const g = fitBlocks(facts, W, f, false), ge = fitBlocks(ex, 1000, f, false), end = bot - (ex.length ? ge[0].h + 16 : 0), half = (end - top) / 2;
+      const r0 = Math.max(g[0].h, g[2].h), r1 = Math.max(g[1].h, g[3].h);
+      if (r0 > half - 12 || r1 > half - 12 || end - top < 330) return false;
+      const y0 = Math.round(top + (half - r0) / 2), y1 = Math.round(top + half + (half - r1) / 2);
+      facts.forEach((b, i) => out.blocks.set(b, { x: i < 2 ? 62 : 1280 - 62 - W, y: i % 2 ? y1 : y0, w: W, ...g[i], align: i < 2 ? 'right' : 'left' }));
+      ex.forEach((b, i) => out.blocks.set(b, { x: 140, y: Math.round(bot - ge[i].h), w: 1000, ...ge[i], align: 'center' }));
+      out.img = { x: 460, y: top, w: 360, h: end - top };
+      return true;
+    });
+  }
+  if (kind === 'slant'){
+    const TOPW = 550, lean = TOPW * (1 - SLANT_K), X = y => Math.round(TOPW - lean * y / 720) + 46, wAt = y => 1280 - 58 - X(y);
+    const hw = wAt(hy0), hfs = headFit(hw, 2, 36);
+    if (!hfs) return null;
+    out.img = { x: 0, y: 0, w: TOPW, h: 720 };
+    out.headline = { x: X(hy0), y: hy0, w: hw, fs: hfs };
+    let bot = 645;
+    if (s.callout){
+      const cw = wAt(cy0);
+      let cfs = cfs0; while (cfs > 23 && blockLines(s.callout, cfs, cw * 0.95, false, true) > 1) cfs--;
+      if (blockLines(s.callout, cfs, cw * 0.95, false, true) > 1) return null;
+      out.callout = { x: X(cy0), y: cy0, w: cw, fs: cfs }; bot = cy0 - 22;
+    }
+    const top = Math.round(hy0 + blockLines(s.headline, hfs, hw, true, true) * hfs * 1.14 + 20);
+    return stepF(f => {
+      for (let gap = 26; gap >= 12; gap--){
+        let y = top; const m = new Map();
+        for (const b of bl){ const g = fitBlocks([b], wAt(y), f, false)[0]; m.set(b, { x: X(y), y: Math.round(y), w: wAt(y), ...g }); y += g.h + gap; }
+        if (y - gap <= bot){ out.blocks = m; return true; }
+      }
+      return false;
+    });
+  }
+  if (kind === 'path'){
+    // steps along a line, for facts that happen in order
+    const n = facts.length;
+    if (n < 3 || n > 5 || ex.length > 1) return null;
+    const hfs = headFit(1120, 1, 38), pitch = 1146 / n, W = Math.floor(pitch - 26), bot = s.callout ? cy0 - 20 : 645;
+    if (!hfs || (s.callout && callH(1120, cfs0) > cfs0 * 1.5)) return null;
+    return stepF(f => {
+      const g = fitBlocks(facts, W, f, false), ge = fitBlocks(ex, 1120, f, false), eh = ex.length ? ge[0].h + 14 : 0, rh = max(g.map(r => r.h));
+      if (facts.some((b, i) => blockLines(b.headline, g[i].hfs * (b.style === 'stat' ? 1.12 : 1), W, true, true) > 3)) return false;
+      const strip = Math.min(250, Math.floor(bot - eh - rh - 48 - 18 - hfs * 1.14 - 34));
+      if (strip < 165) return false;
+      const hy = strip + 34, y = Math.round(hy + hfs * 1.14 + 18 + 48);
+      out.img = { x: 0, y: 0, w: 1280, h: strip };
+      out.headline = { x: 80, y: hy, w: 1120, fs: hfs };
+      facts.forEach((b, i) => out.blocks.set(b, { x: Math.round(80 + i * pitch), y, w: W, ...g[i] }));
+      ex.forEach((b, i) => out.blocks.set(b, { x: 80, y: Math.round(bot - ge[i].h), w: 1120, ...ge[i] }));
+      return true;
+    });
+  }
   if (kind === 'flip'){
     const x = FLIP_W + 50, w = 1280 - x - 62, hy = H0.y != null ? H0.y : 46, hfs = headFit(w, 2, 36);
     if (!hfs) return null;
@@ -12934,7 +13137,6 @@ function planArrangement(s, kind){
     return column(x, w, Math.round(hy + blockLines(s.headline, hfs, w, true, true) * hfs * 1.14 + 20), bot) ? out : null;
   }
   if (kind === 'top'){
-    const facts = bl.filter(b => !isExampleBlock(b)), ex = bl.filter(isExampleBlock);
     const cols = { 2: 2, 3: 3, 4: 2 }[facts.length];
     if (!cols || ex.length > 1) return null;
     const x = 80, w = 1120, gapX = 52, W = Math.round((w - gapX * (cols - 1)) / cols), hy = STRIP_H + 34, hfs = headFit(w, 1, 38);
@@ -12977,20 +13179,25 @@ function arrangeSlide(s, kind, shot){
   const im = s.images[0], boxes = s.boxes || {};
   s.arr = { kind, boxes: JSON.parse(JSON.stringify({ headline: pickGeom(boxes.headline || {}, ['x', 'y', 'w', 'fs']), callout: pickGeom(boxes.callout || {}, ['x', 'y', 'w', 'fs']) })),
     img: { ...pickGeom(im, GEOM_IMG), oval: !!im.oval } };
+  if (!['flip', 'top'].includes(kind)){
+    s.arr.look = JSON.parse(JSON.stringify({ headline: pickGeom(boxes.headline || {}, LOOK_BOX), callout: pickGeom(boxes.callout || {}, LOOK_BOX) }));
+    s.arr.spot = { ...plan.img };
+    if (plan.panel) s.arr.panel = plan.panel;
+  }
   s.boxes = { ...boxes };
   for (const k of ['headline', 'callout']) if (plan[k]) s.boxes[k] = { ...(s.boxes[k] || {}), ...plan[k] };
-  for (const [b, g] of plan.blocks){ b.o0 = pickGeom(b, GEOM_BLOCK); Object.assign(b, g); }
+  for (const [b, g] of plan.blocks){ b.o0 = pickGeom(b, g.align ? [...GEOM_BLOCK, 'align'] : GEOM_BLOCK); Object.assign(b, g); }
   im.o0 = pickGeom(im, GEOM_IMG);
   Object.assign(im, plan.img);
-  if (!im.cutout){ im.edge = true; im.focus = bestCrop(shot, plan.img.w, plan.img.h).focus; }
+  if (!im.cutout){ im.edge = true; im.focus = bestCrop(shot, plan.img.w, plan.img.h).focus; if (SHAPES[kind]) im.shape = SHAPES[kind]; }
   // the photo's name goes along with it, into a corner
-  let y = kind === 'top' ? STRIP_H - 16 : im.cutout ? im.y + im.h + 6 : 720 - 30;
+  let y = kind === 'top' ? STRIP_H - 16 : ['path', 'idea', 'center'].includes(kind) ? im.y + im.h - 16 : im.cutout ? im.y + im.h + 6 : 720 - 30;
   for (const t of [...(s.texts || [])].reverse()){
     const fs = t.fs || 32, tw = t.w || Math.min(FLIP_W - 60, blockLines(t.text, fs, 1e6, false, true) && Math.ceil(_blkCtx.measureText(stripFill(t.text)).width) + 26);
     t.o0 = pickGeom(t, LOOK_TEXT);
     if (!im.cutout && !t.bg){ t.bg = 'rgba(12,20,30,0.78)'; t.color = '#ffffff'; }   // plain words get lost on a full-size photo
     y -= Math.round(fs * 1.35 + (t.bg ? 16 : 0));
-    Object.assign(t, { x: Math.round(kind === 'top' ? 1280 - 28 - tw : 26), y });
+    Object.assign(t, { x: Math.round(['top', 'path', 'circle'].includes(kind) ? 1280 - 28 - tw : kind === 'center' ? 640 - tw / 2 : im.cutout && kind === 'chart' ? im.x : 26), y });
     y -= 8;
   }
   s.arr.sig = slideGeomSig(s);
@@ -13096,6 +13303,7 @@ function wrapBand(s){
 }
 /* mix up a whole lecture: each section opens as it was, then alternates, never the same way twice
    running where the slides allow it. Always gives the same answer for the same lecture. */
+const LOOK_AGAIN = { original: [0, 0.5, 1, 2], flip: [0, 1, 2.5, 5], top: [0, 1, 2.5, 5], chart: [0, 0.5, 1, 2] }, BOLD_AGAIN = [0, 2.5, 7, 14];   // the bold looks stay special
 function chooseArrangements(deck, shots){
   const picks = [];
   let prevAnchor = null, prevIdx = -9;
@@ -13103,33 +13311,39 @@ function chooseArrangements(deck, shots){
     if (!canArrange(s)) return;
     const first = !!s.anchor && s.anchor !== prevAnchor;
     prevAnchor = s.anchor || null;
-    const o = { s, i, again: i === prevIdx + 1 && !first ? 10 : 2, cost: {} };   // a new section follows a pause at the board
+    const o = { s, i, again: i === prevIdx + 1 && !first ? 10 : 2, cost: {}, fixed: movedByHand(s) || !!(s.arr && s.arr.picked) };   // a new section follows a pause at the board
     prevIdx = i;
-    if (movedByHand(s)) o.cost[arrangeKind(s)] = 0;
+    if (o.fixed) o.cost[arrangeKind(s)] = 0;
     else {
-      const t = JSON.parse(JSON.stringify(s)), im = s.images[0], shot = shots.get(im.id);
+      const t = JSON.parse(JSON.stringify(s)), im = s.images[0], shot = shots.get(im.id), open = first ? 6 : 0;
       restoreArrangement(t);
-      o.cost.original = first ? 0 : 3;
-      if ((im.cutout || shot) && planArrangement(t, 'flip')) o.cost.flip = (first ? 6 : 0) + (im.cutout ? 0 : Math.max(0, 0.8 - bestCrop(shot, FLIP_W, 720).kept) * 4);
-      if (shot && !im.cutout && shot.aspect >= 1.3 && planArrangement(t, 'top')) o.cost.top = (first ? 6 : 0) + Math.max(0, 0.8 - bestCrop(shot, 1280, STRIP_H).kept) * 4;
+      o.cost.original = first && !im.cutout ? 0 : 3;
+      const plan = k => planArrangement(t, k), crop = p => Math.max(0, 0.8 - bestCrop(shot, p.img.w, p.img.h).kept) * 4;
+      if (im.cutout){
+        // a chart is worth making large wherever it falls
+        if (plan('chart')) o.cost.chart = 0;
+        if (plan('flip')) o.cost.flip = first ? 2.5 : 1;
+      } else if (shot){
+        const wide = shot.aspect >= 1.3;
+        for (const [k, base, ok] of [['flip', 0.4, true], ['top', 0.4, wide], ['circle', 0, true], ['idea', 0, shot.aspect >= 0.9], ['center', 0.6, true], ['slant', 0.8, true]]){
+          const p = ok && plan(k);
+          if (p) o.cost[k] = open + base + crop(p);
+        }
+      }
     }
     picks.push(o);
   });
-  let front = null;
+  // the best sequence overall: no look twice running where that can be helped, and none leaned on too often
+  let beam = [{ c: 0, path: [], used: {} }];
   for (const o of picks){
-    const next = {};
-    for (const k of Object.keys(o.cost)){
-      let best = front ? null : { c: 0, path: [] };
-      for (const q of Object.keys(front || {})){
-        const c = front[q].c + (q === k ? o.again : 0);
-        if (!best || c < best.c - 1e-9) best = { c, path: front[q].path };
-      }
-      next[k] = { c: best.c + o.cost[k], path: [...best.path, k] };
+    const next = [];
+    for (const p of beam) for (const k of Object.keys(o.cost)){
+      const n = p.used[k] || 0, costs = LOOK_AGAIN[k] || BOLD_AGAIN;
+      next.push({ c: p.c + o.cost[k] + (p.path[p.path.length - 1] === k ? o.again : 0) + costs[Math.min(n, costs.length - 1)], path: [...p.path, k], used: { ...p.used, [k]: n + 1 } });
     }
-    front = next;
+    beam = next.sort((x, y) => x.c - y.c).slice(0, 300);
   }
-  const win = Object.values(front || {}).sort((a, b) => a.c - b.c)[0];
-  return picks.map((o, i) => ({ s: o.s, i: o.i, kind: win.path[i], fixed: Object.keys(o.cost).length === 1 && o.cost[win.path[i]] === 0 && movedByHand(o.s) }));
+  return picks.map((o, i) => ({ s: o.s, i: o.i, kind: beam[0].path[i], fixed: o.fixed }));
 }
 async function varyLayouts(){
   if (!guardDeck()) return;
@@ -13156,9 +13370,9 @@ async function varyLayouts(){
     todo.forEach(p => arrangeSlide(p.s, p.kind, shots.get(p.s.images[0].id)));
     state.sel = null;
     refreshAll(); renderLayoutPanel();
-    const n = k => picks.filter(p => arrangeKind(p.s) === k).length;
+    const set = picks.map(p => arrangeKind(p.s)).filter(k => k !== 'original'), looks = new Set(set).size;
     const waiting = picks.filter(p => !p.s.images[0].cutout && !shots.get(p.s.images[0].id)).length;
-    toast((todo.length ? `Layouts varied: ${n('flip')} flipped, ${n('top')} with the photo across the top, ${n('original')} as they were${wrapped ? ', and pictures on the wrap up' : ''}. Undo puts it all back` : 'Pictures added to the wrap up. Undo takes them off') + stuckMsg + (waiting ? `. ${waiting} photo${waiting > 1 ? 's haven’t' : ' hasn’t'} loaded yet, so those slides were left alone` : ''), 7000);
+    toast((todo.length ? `Layouts varied: ${set.length} of ${picks.length} slides, in ${looks} different look${looks === 1 ? '' : 's'}${wrapped ? ', and pictures on the wrap up' : ''}. Undo puts it all back` : 'Pictures added to the wrap up. Undo takes them off') + stuckMsg + (waiting ? `. ${waiting} photo${waiting > 1 ? 's haven’t' : ' hasn’t'} loaded yet, so those slides were left alone` : ''), 7000);
   } finally { btn.disabled = false; }
 }
 async function chooseArrangement(kind){
@@ -13177,9 +13391,12 @@ async function chooseArrangement(kind){
   checkpoint();
   if (!arrangeSlide(s, kind, shot)){
     undoStack.pop(); updateToolbar();
-    toast(s.images[0].cutout && kind === 'top' ? 'A chart or cut-out would lose its edges in the strip, so it stays whole' : 'The words on this slide would have to shrink too much for that arrangement', 5000);
+    toast(kind === 'center' && s.blocks.filter(b => !isExampleBlock(b)).length !== 4 ? 'Center stage needs four facts, two for each side'
+      : kind === 'idea' && !s.callout ? 'Big idea panel needs a closing line to show' : kind === 'idea' && hasFill(s.callout) ? 'The closing line has a blank to write in, so it stays off the dark panel'
+      : 'The words on this slide would not fit that arrangement at a readable size', 5000);
     return;
   }
+  if (s.arr) s.arr.picked = true;       // chosen by hand: the whole-lecture button leaves it be
   state.sel = null;
   refreshAll(); renderLayoutPanel();
 }
@@ -13188,18 +13405,18 @@ function arrangementCards(list, s){
   const wrap = arrangeKind(s) === 'pictures' || !!wrapSections(s, state.deck), names = wrap ? WRAP_NAMES : ARRANGE_NAMES;
   if (!wrap && !canArrange(s)) return;
   list.appendChild(el('div', 'layout-note arr-head', '', 'Arrangement'));
-  for (const k of Object.keys(names)){
+  for (const k of Object.keys(names).filter(k => wrap || (s.images[0].cutout ? CHART_KINDS.includes(k) : k !== 'chart'))){
     const card = el('div', 'layout-card' + (arrangeKind(s) === k ? ' current' : ''));
     card.dataset.arr = k;
     card.title = names[k];
-    card.innerHTML = layoutIcon(k === 'flip' ? 'figureLeft' : k === 'top' ? 'bandTop' : k === 'pictures' ? 'gallery' : wrap ? 'statement' : 'figureRight');
+    card.innerHTML = layoutIcon(k === 'pictures' ? 'gallery' : wrap ? 'statement' : ARRANGE_ICONS[k]);
     card.appendChild(el('div', 'lc-name', '', names[k]));
     card.addEventListener('click', () => chooseArrangement(k));
     list.appendChild(card);
   }
   const crops = s.images.filter((m, i) => m.edge && !m.cutout && (m.wrap || i === 0)).sort((a, b) => a.x - b.x);
   for (const im of crops){
-    const lab = el('label', 'field arr-crop', '', im.wrap ? `Photo ${crops.indexOf(im) + 1} crop` : im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
+    const lab = el('label', 'field arr-crop', '', im.wrap ? `Photo ${crops.indexOf(im) + 1} crop` : im.shape || arrangeKind(s) === 'idea' ? 'Photo crop' : im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
     const r = document.createElement('input');
     r.type = 'range'; r.id = 'arr-focus' + (crops.indexOf(im) || ''); r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
     let marked = false;
@@ -13219,9 +13436,21 @@ function arrangementCards(list, s){
 function edgePhoto(s){
   const im = s.arr && s.images.find(m => m.edge && !m.cutout);
   if (!im || im.x > 2 || im.y > 2) return null;
+  if (im.shape === 'slant') return { left: Math.round(im.x + im.w * SLANT_K), top: 0 };
+  if (s.arr.kind === 'idea') return { left: Math.max(im.x + im.w, s.arr.panel.w), top: 0 };
   return im.h >= 716 && im.w < 900 ? { left: im.x + im.w, top: 0 } : im.w >= 1276 && im.h < 500 ? { left: 0, top: im.y + im.h } : null;
 }
 /* the visible part of an edge photo, cut to its box (PowerPoint can only crop to the middle) */
+/* a shaped photo with its coloured rim, cut out for PowerPoint */
+async function shapeToPNG(src, im, rim){
+  const k = 1.6, img = await loadForPixels(src), W = img.naturalWidth, H = img.naturalHeight, cv = document.createElement('canvas'), x = cv.getContext('2d');
+  cv.width = Math.round(im.w * k); cv.height = Math.round(im.h * k); x.scale(k, k);
+  x.fillStyle = rim; x.fill(new Path2D(shapePath(im.shape, im.w, im.h)));
+  x.clip(new Path2D(shapePath(im.shape, im.w, im.h, shapeRim(im))));
+  const z = Math.max(im.w / W, im.h / H), f = im.focus != null ? im.focus : 0.5;
+  x.drawImage(img, (im.w - W * z) * f, (im.h - H * z) * f, W * z, H * z);
+  return cv.toDataURL('image/png');
+}
 async function cropToBox(src, w, h, focus){
   try {
     const img = await loadForPixels(src), W = img.naturalWidth, H = img.naturalHeight, k = Math.min(W / w, H / h);
