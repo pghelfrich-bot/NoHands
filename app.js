@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-25a';
+const APP_VERSION = '2026-12-26a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -966,13 +966,14 @@ function updateSaveBtn(){
 async function saveDeckNow(){
   const d = state.deck;
   if (!d) return;
+  const here = folderHere();                  // a deck's first save files it in the folder it was made from
   try {
     await putDeck(d);
     const all = deckIndex();
     const prev = all.find(e => e.id === d.id);
     const idx = all.filter(e => e.id !== d.id);
     idx.unshift({ id: d.id, title: d.title || 'Untitled deck', updated: Date.now(),
-                  count: d.slides.length, folder: prev ? (prev.folder || null) : null,
+                  count: d.slides.length, folder: prev ? (prev.folder || null) : here,
                   starred: prev ? !!prev.starred : false });
     saveIndex(idx);
     localStorage.setItem(LS.current, d.id);
@@ -14081,6 +14082,14 @@ function updateBulkBar(){
   const n = homeSelected.size;
   btn.hidden = n === 0;
   btn.textContent = `🗑 Delete selected (${n})`;
+  const mv = $('#bulk-move'), shown = shownSelection().length;
+  if (mv){
+    mv.hidden = !shown;
+    mv.innerHTML = '';
+    mv.appendChild(new Option(`📁 Move selected (${shown}) to…`, ''));
+    for (const f of folders()) mv.appendChild(new Option(f.name, f.id));
+    mv.appendChild(new Option('No folder', 'none'));
+  }
   const acc = $('#btn-bulk-access');
   if (acc){ acc.hidden = n === 0; acc.textContent = `♿ Accessible export (${n})`; }
 }
@@ -14121,8 +14130,8 @@ function renderFolderList(){
     li.addEventListener('dragleave', () => li.classList.remove('drop-target'));
     li.addEventListener('drop', ev => {
       ev.preventDefault(); li.classList.remove('drop-target');
-      const deckId = ev.dataTransfer.getData('text/lf-deck');
-      if (deckId) moveDeckToFolder(deckId, id === 'all' ? null : id);
+      const ids = ev.dataTransfer.getData('text/lf-deck').split('\n').filter(Boolean);
+      if (ids.length) moveDecksToFolder(ids, id === 'all' ? null : id);
     });
     list.appendChild(li);
   };
@@ -14130,16 +14139,22 @@ function renderFolderList(){
   for (const f of fs) mk(f.id, f.name, idx.filter(e => e.folder === f.id).length);
 }
 
+/* the folder open on the home screen, or null for All decks */
+function folderHere(){ return homeFolder !== 'all' && folderName(homeFolder) ? homeFolder : null; }
 function folderName(id){ const f = folders().find(x => x.id === id); return f ? f.name : null; }
 
-function moveDeckToFolder(deckId, folderId){
-  const idx = deckIndex();
-  const e = idx.find(x => x.id === deckId);
-  if (!e) return;
-  e.folder = folderId;
+function moveDecksToFolder(ids, folderId){
+  const idx = deckIndex(), hit = idx.filter(e => ids.includes(e.id));
+  if (!hit.length) return;
+  hit.forEach(e => { e.folder = folderId; homeSelected.delete(e.id); });
   saveIndex(idx);
   renderHome();
-  toast(folderId ? `Moved to “${folderName(folderId)}”` : 'Moved to All decks');
+  const what = hit.length > 1 ? `${hit.length} decks moved` : 'Moved';
+  toast(folderId ? `${what} to “${folderName(folderId)}”` : hit.length > 1 ? `${hit.length} decks taken out of their folders` : 'Taken out of its folder');
+}
+/* ticked decks that are on show (a tick in another folder shouldn't be swept along unseen) */
+function shownSelection(){
+  return deckIndex().filter(e => homeSelected.has(e.id) && (homeFolder === 'all' || e.folder === homeFolder)).map(e => e.id);
 }
 
 function renderDeckGrid(){
@@ -14162,8 +14177,16 @@ function deckCard(entry){
   const card = el('div', 'deck-card');
   card.draggable = true;
   card.addEventListener('dragstart', ev => {
-    ev.dataTransfer.setData('text/lf-deck', entry.id);
+    // grabbing one of the ticked decks brings the others with it
+    const sel = shownSelection(), ids = sel.includes(entry.id) ? sel : [entry.id];
+    ev.dataTransfer.setData('text/lf-deck', ids.join('\n'));
     ev.dataTransfer.effectAllowed = 'move';
+    if (ids.length > 1){
+      const tag = el('div', 'drag-count', '', `${ids.length} decks`);
+      document.body.appendChild(tag);
+      ev.dataTransfer.setDragImage(tag, 12, 12);
+      setTimeout(() => tag.remove(), 0);
+    }
   });
   if (entry.starred) card.classList.add('starred');
   const thumb = el('div', 'dc-thumb');
@@ -14187,7 +14210,7 @@ function deckCard(entry){
   thumb.appendChild(star);
   // selection checkbox for bulk delete
   const selWrap = el('label', 'dc-select');
-  selWrap.title = 'Select for bulk delete';
+  selWrap.title = 'Tick several decks to move, export or delete them together';
   const cb = document.createElement('input');
   cb.type = 'checkbox';
   cb.checked = homeSelected.has(entry.id);
@@ -14238,7 +14261,7 @@ function deckCard(entry){
   for (const f of folders()) sel.appendChild(new Option(f.name, f.id));
   sel.value = entry.folder || '';
   sel.addEventListener('click', ev => ev.stopPropagation());
-  sel.addEventListener('change', () => moveDeckToFolder(entry.id, sel.value || null));
+  sel.addEventListener('change', () => moveDecksToFolder([entry.id], sel.value || null));
   actions.appendChild(sel);
   card.appendChild(actions);
   return card;
@@ -14678,6 +14701,10 @@ function wireUI(){
   $('#btn-drive').addEventListener('click', openDriveModal);
   $('#btn-taste').addEventListener('click', openTasteModal);
   $('#taste-refresh').addEventListener('click', refreshTaste);
+  $('#bulk-move').addEventListener('change', e => {
+    const to = e.target.value;
+    if (to) moveDecksToFolder(shownSelection(), to === 'none' ? null : to);
+  });
   $('#btn-bulk-delete').addEventListener('click', async () => {
     const ids = [...homeSelected];
     if (!ids.length) return;
@@ -14709,7 +14736,7 @@ function wireUI(){
     const files = [...e.target.files];
     e.target.value = '';
     if (!files.length) return;
-    const folder = homeFolder !== 'all' ? homeFolder : null;
+    const folder = folderHere();
     let made = 0;
     const failed = [];
     for (const f of files){
