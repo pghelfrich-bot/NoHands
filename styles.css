@@ -161,6 +161,8 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
 .dc-select{position:absolute;top:7px;left:7px;z-index:5;display:flex;align-items:center;justify-content:center;
   width:30px;height:30px;border-radius:8px;background:rgba(8,16,26,.55);backdrop-filter:blur(2px);cursor:pointer}
 .dc-select input{width:17px;height:17px;cursor:pointer;accent-color:var(--accent)}
+.fix-missing{color:#fbbf24;border-color:rgba(251,191,36,.55)}
+.dc-missing{position:absolute;left:7px;bottom:7px;z-index:5;padding:3px 9px;border-radius:7px;background:rgba(8,16,26,.82);color:#fbbf24;font-size:11.5px;font-weight:650}
 .bundle-worker{position:fixed;left:0;top:0;width:1400px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1}
 .bundle-chip{color:var(--accent)}
 .bundle-job{cursor:default;border-style:dashed;padding:16px;gap:8px;min-height:150px;box-sizing:border-box}

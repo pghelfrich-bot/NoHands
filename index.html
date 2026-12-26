@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LectureFlow — image-first presentation builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230c2233'/><path d='M22 64 C 38 30, 62 30, 78 50' stroke='%2338bdf8' stroke-width='7' fill='none' stroke-linecap='round'/><circle cx='78' cy='50' r='8' fill='%232dd4bf'/></svg>">
-<link rel="stylesheet" href="styles.css?v=20261228a">
+<link rel="stylesheet" href="styles.css?v=20261229a">
 </head>
 <body>
 
@@ -198,6 +198,7 @@ Design: free-text notes
     <div class="rail-foot">
       <button id="btn-add-slide" class="btn small wide">＋ Slide</button>
       <button id="btn-add-recaps" class="btn small wide" title="Insert (or refresh) a roadmap recap slide before each section, with that section's stop highlighted">🗺 Recap slides</button>
+      <button id="btn-fix-missing" class="btn small wide fix-missing" title="Restores figures that lost parts when their background was removed, tries the bundle's links again, then shows choices for each picture still missing" hidden></button>
       <button id="btn-fill-figures" class="btn small wide" title="Find a licensed image for every slide that's missing one, in one pass">🖼 Fill figures</button>
     </div>
   </aside>
@@ -799,7 +800,7 @@ Design: free-text notes
 <!-- ===================== FILL FIGURES ===================== -->
 <dialog id="fill-modal" class="modal fill-modal">
   <div class="fill-head">
-    <h2>Fill figures</h2>
+    <h2 id="fill-title">Fill figures</h2>
     <span id="fill-progress" class="muted"></span>
     <span class="spacer"></span>
     <button id="fill-lib" class="btn ghost small" title="Manage the textbook figures Auto-fill searches first">📚 Add textbook</button>
@@ -869,6 +870,6 @@ Design: free-text notes
 <div id="toast" hidden></div>
 
 <input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-<script src="app.js?v=20261228a"></script>
+<script src="app.js?v=20261229a"></script>
 </body>
 </html>

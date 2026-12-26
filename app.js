@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-28a';
+const APP_VERSION = '2026-12-29a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -662,6 +662,7 @@ function keywordize(text, max = 4){
 function localSearchTerms(s){
   const out = [];
   const add = t => { t = (t || '').trim().toLowerCase(); if (t.length > 2 && !out.includes(t)) out.push(t); };
+  missingPictures(s).forEach(m => m.terms.forEach(add));
   const labels = (s.annotations || []).map(a => a.full || a.text);
   const all = [s.figure, s.headline, ...labels].filter(Boolean).join(' . ');
   for (const m of all.matchAll(/\(([A-Z][a-z]+ [a-z]{3,})\)/g)) add(m[1]);          // (Canis lupus)
@@ -687,6 +688,8 @@ function slideTermsKey(s){
   return quickHash([s.headline, s.figure, ...(s.annotations || []).map(a => a.text)].join('|'));
 }
 function cachedSearchTerms(s){
+  const miss = missingPictures(s)[0];
+  if (miss && miss.terms.length) return miss.terms;
   return (s.searchTerms && s.searchTerms.key === slideTermsKey(s) && s.searchTerms.terms.length) ? s.searchTerms.terms : null;
 }
 async function slideSearchTerms(s){
@@ -6224,6 +6227,7 @@ function thumbNode(slide, i){
 function renderRail(){
   const list = $('#rail-list');
   list.innerHTML = '';
+  updateMissingBtn();
   if (!state.deck) return;
   state.deck.slides.forEach((s, i) => {
     const li = el('li', 'rail-item' + (i === state.cur ? ' current' : ''));
@@ -6300,6 +6304,7 @@ function refreshAll(){
 }
 function measureSoon(){
   const d = state.deck;
+  findBadCuts(d).then(ch => { if (ch && state.deck === d) updateMissingBtn(); });
   measureDeckPictures(d).then(ch => { if (ch && state.deck === d && !(document.activeElement && document.activeElement.isContentEditable)){ renderEditor(); renderRail(); syncPhotoText(); save(); } });
 }
 
@@ -7473,6 +7478,9 @@ function fitRect(natW, natH, zone){
    self-contained data-URL. Returns the image object, or null if the image
    couldn't be loaded. No toasts, checkpoints, or rendering — callers handle UI. */
 async function placeResultOnSlide(slide, r, at){
+  // the slide is waiting for a bundle picture: this one takes its place, shape and all
+  const miss = missingPictures(slide)[0];
+  if (miss && at !== false && (!at || (miss.z && inBox(at, miss.z)))) return fillMissing(slide, miss, r);
   let src = r.full, dim;
   try { dim = await loadImageDim(src); }
   catch (e) {
@@ -7743,13 +7751,125 @@ async function insertImageFromResult(r, at){
   toast('Inserting image…', 6000);
   const im = await placeResultOnSlide(s, r, at);
   if (!im){ toast('That image failed to load — skipped'); return; }
-  im.border = $('#ip-border').checked;
+  if (!im.bundleSlot) im.border = $('#ip-border').checked;      // a bundle spot has its own frame
   refreshAll();
   toast('Image inserted' + (im.attr.author ? ` — ${im.attr.author} / ${im.attr.sourceName}` : ''));
   if ($('#ip-cutout').checked) await applyCutout(im);
   if (cur() === s) renderEditor();
   refreshRailThumb(state.deck.slides.indexOf(s));
   save();
+}
+
+/* ================= missing bundle pictures =================
+   A bundle picture that couldn't be loaded leaves a "Picture not loaded (VISUAL_N)" line in the
+   speaker notes and an empty spot on the slide. These find those spots, work out what belongs
+   there (the photo's own name tag, usually) and put a chosen picture in the same place and shape. */
+const inBox = (p, z) => p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h;
+function missingPictures(s){
+  if (!s || !s.bundle || !/Picture not loaded \(VISUAL_/.test(s.notes || '')) return [];
+  const out = [];
+  for (const m of s.notes.matchAll(/Picture not loaded \(VISUAL_(\d+)\): ([^\n]*)/g)){
+    const slot = +m[1], z = (s.bundle.zones || {})['visual_' + slot] || null, mid = z && { x: z.x + z.w / 2, y: z.y + z.h / 2 };
+    // already filled, by us or by hand
+    if (out.some(o => o.slot === slot) || s.images.some(im => im.bundleSlot === slot
+      || (!im.bundleSlot && !im.callback && (!z || inBox(mid, im) || inBox({ x: im.x + im.w / 2, y: im.y + im.h / 2 }, z))))) continue;
+    const url = (m[2].match(/^https?:\/\/\S+?(?=\.? Add it|\s|$)/) || [])[0] || '';
+    const file = wikiFile(url) || (m[2].match(/no file named “([^”]+)”/) || [])[1] || '';
+    const terms = [];
+    const add = t => { t = stripFill(String(t || '')).replace(/\s+/g, ' ').trim(); if (t.length > 2 && !terms.some(x => x.toLowerCase() === t.toLowerCase())) terms.push(t); };
+    if (z) (s.texts || []).filter(t => inBox(t, z)).forEach(t => add(t.text));
+    add((m[2].match(/\(it should show: (.+?)\)\. Add one/) || [])[1]);
+    add(file.replace(/\.\w+$/, '').replace(/\b(\d+|\d*px|jpe?g)\b/gi, ' '));
+    if (!terms.length) add(keywordize(s.headline || ''));
+    out.push({ slot, z, url, terms: terms.slice(0, 3) });
+  }
+  return out;
+}
+/* a photo put in later: its name tag gets the same dark backing as on every other slide */
+function tagOnPhoto(s, im){
+  if (im.cutout) return;
+  for (const t of s.texts || []) if (!t.bg && t.italic && inBox(t, im)) Object.assign(t, { color: '#ffffff', bg: 'rgba(10,18,28,.66)' });
+}
+const missingCount = d => d && d.slides ? d.slides.reduce((n, s) => n + missingPictures(s).length, 0) : 0;
+/* the picture is in: drop the "not loaded" line and credit what is really there */
+function settleMissing(s, slot, credit){
+  s.notes = s.notes.replace(new RegExp(`\\n*Picture not loaded \\(VISUAL_${slot}\\):[^\\n]*`), '').replace(/^\s+/, '');
+  if (!credit) return;
+  const line = `VISUAL_${slot}: ${credit}`, re = new RegExp(`(Image credits: (?:[^\\n]*; )?)VISUAL_${slot}: [^\\n]*?(?=; VISUAL_\\d+:|\\n|$)`);
+  if (re.test(s.notes)) s.notes = s.notes.replace(re, (x, a) => a + line);
+  else s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + line;
+}
+async function fillMissing(s, miss, r){
+  const credit = [r.title, r.author, r.sourceName].filter(Boolean).join(' / ') + (r.license ? ` (${r.license})` : '');
+  let im = null;
+  if (r.provider === 'textbook'){
+    // a textbook figure is shown whole, not cropped to an oval
+    im = { id: uid(), src: r.full, x: 0, y: 0, w: 0, h: 0, cutout: false, cutSrc: null, border: true, bundleSlot: miss.slot, attr: {} };
+    let dim;
+    try { dim = await loadImageDim(im.src); } catch (e){ return null; }
+    Object.assign(im, miss.z ? fitRect(dim.w, dim.h, miss.z) : defaultImagePlacement(s, dim.w, dim.h));
+    im.altFor = imgFingerprint(im);
+    s.images.push(im);
+    await embedImage(im);
+  } else for (const src of [r.full, r.thumb]){
+    if (!src || im) continue;
+    try { im = await placeBundleAsset(s, { slot: miss.slot, src, alt: r.title || miss.terms[0] || '', cite: credit }); } catch (e){}
+  }
+  if (!im) return null;
+  im.attr = { title: r.title, author: r.author, authorUrl: r.authorUrl, license: r.license, licenseUrl: r.licenseUrl, pageUrl: r.pageUrl, sourceName: r.sourceName };
+  tagOnPhoto(s, im);
+  settleMissing(s, miss.slot, credit);
+  if (r.provider === 'unsplash' && r.downloadLocation && settings.unsplashKey)
+    fetch(r.downloadLocation, { headers: { Authorization: 'Client-ID ' + settings.unsplashKey } }).catch(() => {});
+  return im;
+}
+/* the bundle's own links first: a renamed file, or a site that was only busy, may well work now */
+async function retryMissing(deck){
+  const all = deck.slides.flatMap(s => missingPictures(s).filter(m => m.url).map(m => ({ s, m })));
+  if (!all.length) return 0;
+  wikiBusy = false;
+  await lookUpWiki(all.map(x => x.m.url));
+  let n = 0;
+  for (const { s, m } of all){
+    if ((wikiFacts.get(wikiFile(m.url)) || {}).missing || state.deck !== deck) continue;
+    const cite = (s.notes.match(new RegExp(`VISUAL_${m.slot}: ((?!https?:)[^\\n]*?)(?=; VISUAL_\\d+:|\\n|$)`)) || [])[1] || '';
+    let im = null;
+    try { im = await withinTime(placeBundleAsset(s, { slot: m.slot, src: m.url, alt: m.terms[0] || '', cite }), 25000, late => { s.images = s.images.filter(x => x !== late); }); } catch (e){}
+    if (im){ tagOnPhoto(s, im); settleMissing(s, m.slot, ''); n++; }
+  }
+  return n;
+}
+let fixing = false;
+async function openFixMissing(){
+  const deck = state.deck;
+  if (!deck || fixing) return;
+  fixing = true;
+  const btn = $('#btn-fix-missing');
+  btn.disabled = true; btn.textContent = 'Fixing pictures…';
+  let back = 0, mended = 0;
+  try { checkpoint(); mended = await repairCuts(deck); back = await retryMissing(deck); }
+  finally { fixing = false; btn.disabled = false; }
+  if (state.deck !== deck){ if (back || mended) await putDeck(deck); updateMissingBtn(); return; }
+  if (back || mended){ refreshAll(); save(); measureSoon(); }
+  updateMissingBtn();
+  fillList = deck.slides.flatMap((s, i) => missingPictures(s).map(miss => ({ s, i, miss })));
+  const did = [mended ? `${mended} figure${mended === 1 ? '' : 's'} restored` : '', back ? `${back} loaded from the bundle’s own link${back === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+  if (!fillList.length){ toast(did ? did + '. Every picture is in' : 'No pictures are missing', 6000); return; }
+  if (did) toast(did + '. Pick the rest here.', 6000);
+  fillPos = 0;
+  showFillModal(true);
+  loadFigLib().then(updateFigLibBadge);
+  fillShow();
+}
+function showFillModal(missing){
+  $('#fill-title').textContent = missing ? 'Fix pictures' : 'Fill figures';
+  $('#fill-auto').hidden = missing;      // these are picked by eye: a wrong species is worse than a gap
+  $('#fill-modal').showModal();
+}
+function updateMissingBtn(){
+  const btn = $('#btn-fix-missing'), n = missingCount(state.deck) + damaged(state.deck).length;
+  btn.hidden = !n;
+  if (n && !fixing) btn.textContent = `⚠ Fix ${n} picture${n === 1 ? '' : 's'}`;
 }
 
 /* ================= batch "Fill figures" pass ================= */
@@ -7776,17 +7896,29 @@ function openFillFigures(){
   fillList = figureWorklist();
   if (!fillList.length){ toast('Every slide already has an image'); return; }
   fillPos = 0;
-  $('#fill-modal').showModal();
+  showFillModal(false);
   loadFigLib().then(updateFigLibBadge);
   fillShow();
 }
 
 function fillShow(){
-  if (fillPos >= fillList.length){ closeFill(); toast('Done filling figures'); return; }
-  const { s, i } = fillList[fillPos];
+  if (fillPos >= fillList.length){
+    const fix = fillList.some(x => x.miss), left = missingCount(state.deck);
+    closeFill();
+    toast(!fix ? 'Done filling figures' : left ? `${left} picture${left === 1 ? ' is' : 's are'} still missing` : 'Every missing picture is in');
+    return;
+  }
+  const { s, i, miss } = fillList[fillPos];
   $('#fill-progress').textContent = `Slide ${i + 1} · ${fillPos + 1} of ${fillList.length}`;
   $('#fill-slidehead').textContent = s.headline || `Slide ${i + 1}`;
   const pos = fillPos;
+  if (miss){
+    if (!missingPictures(s).some(m => m.slot === miss.slot)){ $('#fill-grid').innerHTML = ''; fillStatus('This one is filled. Go on to the next with Skip.'); return; }
+    $('#fill-slidehead').textContent = `${s.headline || `Slide ${i + 1}`} · should show: ${miss.terms[0] || 'a picture'}`;
+    $('#fill-query').value = miss.terms[0] || '';
+    fillSearch(miss.terms.slice(1));
+    return;
+  }
   if (isFillLayout(s)){
     // scenes and profiles are filled one spot at a time
     const all = fillTargets(s), t = all.find(x => !x.filled && x.subject);
@@ -7846,8 +7978,21 @@ function proseStatus(msg, isErr){
 function fillCell(r, imEl){
   return resultCell(r, imEl, () => fillAccept(r));
 }
+let fillPlacing = false;
 async function fillAccept(r){
-  const { s, i } = fillList[fillPos];
+  const { s, i, miss } = fillList[fillPos];
+  if (miss){
+    if (fillPlacing) return;
+    fillPlacing = true;
+    fillStatus('Placing…');
+    try {
+      checkpoint();
+      if (!await fillMissing(s, miss, r)){ fillStatus('That picture would not load. Try another.', true); return; }
+    } finally { fillPlacing = false; }
+    refreshRailThumb(i); updateMissingBtn(); save();
+    fillPos++; fillShow();
+    return;
+  }
   checkpoint();
   if (isFillLayout(s)){
     const t = nextTarget(s);
@@ -8262,7 +8407,7 @@ async function askFindImage(s, op){
     }
   }
   for (const r of order){
-    const im = await placeResultOnSlide(s, r);
+    const im = await placeResultOnSlide(s, r, old ? false : null);      // false: a swap never lands in a missing picture's spot
     if (!im) continue;
     if (old){
       Object.assign(im, fitRect(im.w, im.h, { x: old.x, y: old.y, w: old.w, h: old.h }));
@@ -12643,6 +12788,87 @@ function applyBundleSlide(s, m){
   }
 }
 
+/* What is on a picture, and what a cut-out did to it: paper = share that is plain white, clear =
+   share already see-through, lost = share of the drawn part the cut-out erased, visible = share left. */
+async function cutReport(src, cut){
+  const a = await loadForPixels(src), k = Math.min(1, 320 / Math.max(a.naturalWidth, 1));
+  const w = Math.max(1, Math.round(a.naturalWidth * k)), h = Math.max(1, Math.round(a.naturalHeight * k));
+  const px = img => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'); x.drawImage(img, 0, 0, w, h); return x.getImageData(0, 0, w, h).data; };
+  const A = px(a), B = cut ? px(await loadForPixels(cut)) : null;
+  let paper = 0, clear = 0, ink = 0, lost = 0, visible = 0;
+  for (let i = 0; i < A.length; i += 4){
+    if (B && B[i + 3] > 128) visible++;
+    if (A[i + 3] < 100){ clear++; continue; }
+    const mn = Math.min(A[i], A[i + 1], A[i + 2]), sat = Math.max(A[i], A[i + 1], A[i + 2]) - mn;
+    if (mn >= 238 && sat < 14) paper++;
+    else if (mn < 215 || sat > 30){ ink++; if (B && B[i + 3] < 150) lost++; }
+  }
+  const n = w * h;
+  return { paper: paper / n, clear: clear / n, lost: ink ? lost / ink : 0, visible: visible / n };
+}
+const onPaper = r => r.paper >= 0.08 || r.clear >= 0.03;      // a printed figure, not a full-frame photo
+/* take away only the white paper around a figure: labels, thin lines and photo panels all stay.
+   Returns null when there is no white reaching the edge (a figure in its own frame). */
+async function paperCutout(src){
+  const img = await loadForPixels(src), k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight, 1));
+  const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
+  const id = ctx.getImageData(0, 0, w, h), d = id.data, seen = new Uint8Array(w * h), stack = [];
+  const low = i => Math.min(d[i], d[i + 1], d[i + 2]), sat = i => Math.max(d[i], d[i + 1], d[i + 2]) - low(i);
+  const go = p => { if (!seen[p] && low(p * 4) >= 236 && sat(p * 4) < 18){ seen[p] = 1; stack.push(p); } };
+  for (let x = 0; x < w; x++){ go(x); go((h - 1) * w + x); }
+  for (let y = 0; y < h; y++){ go(y * w); go(y * w + w - 1); }
+  let n = 0;
+  while (stack.length){
+    const q = stack.pop(), x = q % w; n++;
+    if (x > 0) go(q - 1); if (x < w - 1) go(q + 1); if (q >= w) go(q - w); if (q < w * (h - 1)) go(q + w);
+  }
+  if (n < w * h * 0.01) return null;
+  for (let q = 0; q < w * h; q++){
+    if (seen[q]){ d[q * 4 + 3] = 0; continue; }
+    // soften the pale rim next to the paper, so no white fringe shows
+    const x = q % w, i = q * 4, m = low(i);
+    if (m > 205 && sat(i) < 24 && ((x > 0 && seen[q - 1]) || (x < w - 1 && seen[q + 1]) || (q >= w && seen[q - w]) || (q < w * (h - 1) && seen[q + w])))
+      d[i + 3] = Math.round(255 * (255 - m) / 50);
+  }
+  ctx.putImageData(id, 0, 0);
+  return cv.toDataURL('image/png');
+}
+/* the see-through version of a figure that nobody asked to have its background removed:
+   { cut } (null = show the picture whole), or null when it's a photo */
+async function figureCut(src){
+  const r = await cutReport(src);
+  if (!onPaper(r)) return null;
+  return { cut: r.clear >= 0.03 ? src : await paperCutout(src) };
+}
+/* bundle figures whose cut-out erased part of them (made before figures were handled gently) */
+const badCuts = new Map(), cutChecked = new Set();     // image id → the damaged cut-out
+async function findBadCuts(deck){
+  let found = false;
+  for (const s of (deck && deck.slides) || []) for (const im of s.images || []){
+    if (!im.cutout || !im.cutSrc || !im.bundleSlot || im.paperCut || im.cutSrc === im.src || cutChecked.has(im.id + im.cutSrc.length)) continue;
+    const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + im.bundleSlot];
+    if (!z || String((z.attrs || {}).shape || '').toLowerCase() !== 'cutout') continue;
+    cutChecked.add(im.id + im.cutSrc.length);
+    try { const r = await cutReport(im.src, im.cutSrc); if (r.visible < 0.03 || (onPaper(r) && r.lost > 0.03)){ badCuts.set(im.id, im.cutSrc); found = true; } } catch (e){}
+  }
+  return found;
+}
+const damaged = deck => ((deck && deck.slides) || []).flatMap(s => (s.images || []).filter(im => im.cutout && badCuts.get(im.id) === im.cutSrc));
+async function repairCuts(deck){
+  let n = 0;
+  for (const im of damaged(deck)){
+    let f = null;
+    try { f = await figureCut(im.src); } catch (e){ continue; }
+    const cut = f && f.cut;
+    im.cutout = !!cut; im.cutSrc = cut || null; im.paperCut = true;
+    delete im.graphic;                              // measured again for the new picture
+    n++;
+  }
+  return n;
+}
+
 /* a solid background flood-filled away from the four corners (the fallback when
    the regular cut-out tools can't help) */
 function cornerFloodCutout(src, tol = 38){
@@ -13534,12 +13760,18 @@ async function placeBundleAsset(s, a){
   } else if (a.transparent || (isPngData && !a.removeBg && a.transparent !== false && await hasTransparency(im.src))){
     im.cutout = true; im.cutSrc = im.src;
   } else if (a.removeBg || shape === 'cutout'){
-    let cut = null;
-    try { cut = await cutoutBestAvailable(im, {}); } catch (e){}
-    if (!cut) try { cut = await cornerFloodCutout(im.src); } catch (e){}
+    let cut = null, fig = null;
+    // "cutout" without "remove the background": a printed figure only loses the white paper around it
+    if (!a.removeBg) try { fig = await figureCut(im.src); } catch (e){}
+    if (fig) cut = fig.cut;
+    else try { cut = await cutoutBestAvailable(im, {}); } catch (e){}
+    // a removal that wiped the picture out is no use to anyone
+    if (cut && !fig) try { if ((await cutReport(im.src, cut)).visible < 0.03) cut = await paperCutout(im.src); } catch (e){}
+    if (!cut && !fig) try { cut = await cornerFloodCutout(im.src); } catch (e){}
     // a pale subject (a white protein ribbon, say) vanishes once cut out onto a light slide: keep the photo instead
-    if (cut && !isDark(s) && await cutoutIsPale(cut)) cut = null;
+    if (cut && !fig && !isDark(s) && await cutoutIsPale(cut)) cut = null;
     if (cut){ im.cutout = true; im.cutSrc = cut; }
+    if (fig) im.paperCut = true;      // handled gently: nothing to repair later
   }
   if (masked && z){
     // a circle is the largest square in the zone, an oval fills it; the photo is cropped to the mask
@@ -13981,7 +14213,7 @@ async function importLectureBundle(file, bg = null){
   refreshAll();
   await saveDeckNow();
   toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
-    + (failed ? `, ${failed} could not be placed (see each slide's speaker notes)${deadLinks(failed, dead)}` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
+    + (failed ? `, ${failed} could not be placed (click “⚠ Fix pictures” on the left)${deadLinks(failed, dead)}` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
   return d;
 }
 
@@ -14059,7 +14291,7 @@ async function runBundleQueue(){
   bundleBatch = null;
   showBundleJobs();
   if (b && b.made) toast(`${b.made} lecture${b.made === 1 ? ' is' : 's are'} ready, with ${b.placed} picture${b.placed === 1 ? '' : 's'}`
-    + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (see the speaker notes there)${deadLinks(b.failed, b.dead)}` : '')
+    + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (open them and click “⚠ Fix pictures”)${deadLinks(b.failed, b.dead)}` : '')
     + (bundleJobs.some(j => j.status === 'failed') ? '. Some files could not be loaded, see Home' : ''), 12000);
 }
 async function doBundleJob(j){
@@ -14464,6 +14696,8 @@ function deckCard(entry){
       const scaleWrap = el('div', '', `position:absolute;top:0;left:0;transform:scale(${scale});transform-origin:top left;width:${SLIDE_W}px;height:${SLIDE_H}px;pointer-events:none;`);
       scaleWrap.appendChild(renderSlide(d.slides[0], d, { index: 0, total: d.slides.length }));
       thumb.appendChild(scaleWrap);
+      const miss = missingCount(d);
+      if (miss){ const tag = el('span', 'dc-missing', '', `⚠ ${miss} missing picture${miss === 1 ? '' : 's'}`); tag.title = 'Open this deck, then click “⚠ Fix pictures” on the left'; thumb.appendChild(tag); }
     }
   });
   const star = el('button', 'dc-star' + (entry.starred ? ' on' : ''), '', entry.starred ? '★' : '☆');
@@ -15400,6 +15634,7 @@ function wireUI(){
   $('#ask-undo').addEventListener('click', () => { undo(); askStatus('Undone'); });
   $('#ask-close').addEventListener('click', () => askStatus(''));
   $('#btn-fill-figures').addEventListener('click', openFillFigures);
+  $('#btn-fix-missing').addEventListener('click', openFixMissing);
   $('#fill-close').addEventListener('click', closeFill);
   $('#fill-skip').addEventListener('click', fillSkip);
   $('#fill-back').addEventListener('click', fillBack);
