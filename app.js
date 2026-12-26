@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-29a';
+const APP_VERSION = '2026-12-30a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -7780,8 +7780,9 @@ function missingPictures(s){
     if (z) (s.texts || []).filter(t => inBox(t, z)).forEach(t => add(t.text));
     add((m[2].match(/\(it should show: (.+?)\)\. Add one/) || [])[1]);
     add(file.replace(/\.\w+$/, '').replace(/\b(\d+|\d*px|jpe?g)\b/gi, ' '));
-    if (!terms.length) add(keywordize(s.headline || ''));
-    out.push({ slot, z, url, terms: terms.slice(0, 3) });
+    const named = terms.length > 0;                 // we know what it should show, not just the slide's heading
+    if (!named) add(keywordize(s.headline || ''));
+    out.push({ slot, z, url, named, terms: terms.slice(0, 3) });
   }
   return out;
 }
@@ -7823,19 +7824,80 @@ async function fillMissing(s, miss, r){
     fetch(r.downloadLocation, { headers: { Authorization: 'Client-ID ' + settings.unsplashKey } }).catch(() => {});
   return im;
 }
+/* ---- choosing a stand-in for a dead link, without being asked ----
+   Only when a picture's own title names the very thing that belongs there (every word of
+   "Western meadowlark", or of "Sturnella neglecta"). It is marked autoPick until the teacher
+   has said it's right; anything less certain stays missing. No AI calls. */
+const PICK_STOP = new Set('a an the in on of at by to and or with under from into near its their photo picture image view closeup jpg jpeg png tif'.split(' '));
+const PICK_NOT = /\b(maps?|range|distribution|eggs?|nests?|skulls?|skeletons?|museum|specimens?|stamps?|logos?|icons?|diagrams?|charts?|painting|illustrations?|drawings?|engraving|plate|books?|posters?|signs?|statues?|sculpture|toys?|cartoon|spectrogram|coins?|flags?|taxidermy)\b/gi;
+const pickWords = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').split(' ')
+  .filter(w => w.length > 1 && !PICK_STOP.has(w)).map(w => w.length > 3 ? w.replace(/(?<=[^s])s$/, '') : w);
+function namesIt(title, terms){
+  const have = new Set(pickWords(title.replace(/\.\w{3,4}$/, '')));
+  for (const want of terms.flatMap(t => [t.replace(/\([^)]*\)/g, ' '), ...[...t.matchAll(/\(([^)]+)\)/g)].map(m => m[1])])){
+    const w = [...new Set(pickWords(want))];
+    if (w.length < 2 || !w.every(x => have.has(x))) continue;
+    if ((title.replace(/_/g, ' ').match(PICK_NOT) || []).some(x => !want.toLowerCase().includes(x.toLowerCase()))) continue;       // an egg or a map of it won't do
+    if (['western', 'eastern', 'northern', 'southern'].some(d => have.has(d) && !terms.some(t => t.toLowerCase().includes(d)))) continue;
+    return true;
+  }
+  return false;
+}
+async function autoPickMissing(deck, until){
+  let n = 0, silent = 0;
+  for (const s of deck.slides) for (const m of missingPictures(s)){
+    if (!m.named) continue;
+    if (silent > 1 || Date.now() > until) return n;      // the picture sites aren't answering: leave the rest to the button
+    let found = null;
+    try { found = await withinTime(fetchImages(m.terms[0], { limit: 60, alts: m.terms.slice(1), provs: ['wikimedia', 'openverse'] }), 10000); } catch (e){}
+    silent = found && found.failed.length < 2 ? 0 : silent + 1;
+    const used = new Set(deck.slides.flatMap(x => x.images.map(im => im.attr && im.attr.pageUrl)).filter(Boolean));
+    const fits = ((found && found.results) || []).filter(r => r.license && !/see file page|open license/i.test(r.license) && !used.has(r.pageUrl) && namesIt(r.title || '', m.terms)).slice(0, 3);
+    for (const r of fits){
+      const mark = im => { im.autoPick = m.terms[0]; };
+      let im = null;
+      try {
+        const dim = await loadImageDim(r.full, 10000);
+        if (Math.min(dim.w, dim.h) < 300) continue;
+        im = await withinTime(fillMissing(s, m, r), 25000, mark);
+      } catch (e){}
+      if (im){ mark(im); n++; break; }
+    }
+    await sleepMs(400);
+  }
+  return n;
+}
+const toCheck = deck => ((deck && deck.slides) || []).flatMap((s, i) => (s.images || []).filter(im => im.autoPick).map(im => ({ s, i, im,
+  miss: { slot: im.bundleSlot, z: (s.bundle && s.bundle.zones && s.bundle.zones['visual_' + im.bundleSlot]) || null, named: true, terms: [im.autoPick] } })));
+/* right after a bundle's pictures are in: look them over and mend what can be mended */
+async function autoFixPictures(deck, retry){
+  let back = 0, picked = 0;
+  const until = Date.now() + 40000;
+  try {
+    if (await findBadCuts(deck)) await repairCuts(deck);
+    if (missingCount(deck)){
+      if (retry && deck.slides.some(s => missingPictures(s).some(m => m.url && !(wikiFacts.get(wikiFile(m.url)) || {}).missing))){ await sleepMs(3000); back = await retryMissing(deck, until); }
+      picked = await autoPickMissing(deck, until);
+    }
+  } catch (e){ console.warn('picture check', e); }
+  return { back, picked };
+}
+const pickedNote = n => !n ? '' : `. ${n === 1 ? 'One picture had' : n + ' pictures had'} a wrong link, so LectureFlow chose ${n === 1 ? 'one' : 'them'} for you: click the “⚠” button on the left to confirm`;
+
 /* the bundle's own links first: a renamed file, or a site that was only busy, may well work now */
-async function retryMissing(deck){
+async function retryMissing(deck, until = Infinity){
   const all = deck.slides.flatMap(s => missingPictures(s).filter(m => m.url).map(m => ({ s, m })));
   if (!all.length) return 0;
   wikiBusy = false;
   await lookUpWiki(all.map(x => x.m.url));
-  let n = 0;
+  let n = 0, bad = 0;
   for (const { s, m } of all){
-    if ((wikiFacts.get(wikiFile(m.url)) || {}).missing || state.deck !== deck) continue;
+    if (until < Infinity && (bad > 1 || Date.now() > until)) break;
+    if ((wikiFacts.get(wikiFile(m.url)) || {}).missing || (state.deck !== deck && bundleLive !== deck)) continue;
     const cite = (s.notes.match(new RegExp(`VISUAL_${m.slot}: ((?!https?:)[^\\n]*?)(?=; VISUAL_\\d+:|\\n|$)`)) || [])[1] || '';
     let im = null;
     try { im = await withinTime(placeBundleAsset(s, { slot: m.slot, src: m.url, alt: m.terms[0] || '', cite }), 25000, late => { s.images = s.images.filter(x => x !== late); }); } catch (e){}
-    if (im){ tagOnPhoto(s, im); settleMissing(s, m.slot, ''); n++; }
+    if (im){ tagOnPhoto(s, im); settleMissing(s, m.slot, ''); n++; bad = 0; } else bad++;
   }
   return n;
 }
@@ -7843,6 +7905,7 @@ let fixing = false;
 async function openFixMissing(){
   const deck = state.deck;
   if (!deck || fixing) return;
+  if (bundleLive === deck){ toast('Still loading this lecture’s pictures. Try again in a moment.', 4000); return; }
   fixing = true;
   const btn = $('#btn-fix-missing');
   btn.disabled = true; btn.textContent = 'Fixing pictures…';
@@ -7852,7 +7915,7 @@ async function openFixMissing(){
   if (state.deck !== deck){ if (back || mended) await putDeck(deck); updateMissingBtn(); return; }
   if (back || mended){ refreshAll(); save(); measureSoon(); }
   updateMissingBtn();
-  fillList = deck.slides.flatMap((s, i) => missingPictures(s).map(miss => ({ s, i, miss })));
+  fillList = [...deck.slides.flatMap((s, i) => missingPictures(s).map(miss => ({ s, i, miss }))), ...toCheck(deck)].sort((a, b) => a.i - b.i);
   const did = [mended ? `${mended} figure${mended === 1 ? '' : 's'} restored` : '', back ? `${back} loaded from the bundle’s own link${back === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
   if (!fillList.length){ toast(did ? did + '. Every picture is in' : 'No pictures are missing', 6000); return; }
   if (did) toast(did + '. Pick the rest here.', 6000);
@@ -7867,9 +7930,9 @@ function showFillModal(missing){
   $('#fill-modal').showModal();
 }
 function updateMissingBtn(){
-  const btn = $('#btn-fix-missing'), n = missingCount(state.deck) + damaged(state.deck).length;
+  const btn = $('#btn-fix-missing'), broken = missingCount(state.deck) + damaged(state.deck).length, n = broken + toCheck(state.deck).length;
   btn.hidden = !n;
-  if (n && !fixing) btn.textContent = `⚠ Fix ${n} picture${n === 1 ? '' : 's'}`;
+  if (n && !fixing) btn.textContent = `⚠ ${broken ? 'Fix' : 'Check'} ${n} picture${n === 1 ? '' : 's'}`;
 }
 
 /* ================= batch "Fill figures" pass ================= */
@@ -7903,17 +7966,26 @@ function openFillFigures(){
 
 function fillShow(){
   if (fillPos >= fillList.length){
-    const fix = fillList.some(x => x.miss), left = missingCount(state.deck);
+    const fix = fillList.some(x => x.miss), left = missingCount(state.deck), look = toCheck(state.deck).length;
     closeFill();
-    toast(!fix ? 'Done filling figures' : left ? `${left} picture${left === 1 ? ' is' : 's are'} still missing` : 'Every missing picture is in');
+    toast(!fix ? 'Done filling figures' : left ? `${left} picture${left === 1 ? ' is' : 's are'} still missing` : look ? `${look} picture${look === 1 ? '' : 's'} still to check` : 'Every picture is in');
     return;
   }
-  const { s, i, miss } = fillList[fillPos];
+  const { s, i, miss, im } = fillList[fillPos];
+  $('#fill-now').hidden = true;
   $('#fill-progress').textContent = `Slide ${i + 1} · ${fillPos + 1} of ${fillList.length}`;
   $('#fill-slidehead').textContent = s.headline || `Slide ${i + 1}`;
   const pos = fillPos;
   if (miss){
-    if (!missingPictures(s).some(m => m.slot === miss.slot)){ $('#fill-grid').innerHTML = ''; fillStatus('This one is filled. Go on to the next with Skip.'); return; }
+    if (im && im.autoPick && s.images.includes(im)){
+      // chosen for you on import: keep it, or take another
+      $('#fill-now').hidden = false;
+      $('#fill-now-img').src = im.cutSrc || im.src;
+      const at = im.attr || {};
+      $('#fill-now-title').textContent = at.title || 'Untitled';
+      $('#fill-now-by').textContent = [at.author, at.license, at.sourceName].filter(Boolean).join(' · ');
+      const a = $('#fill-now-link'); a.hidden = !/^https?:/.test(at.pageUrl || ''); if (!a.hidden) a.href = at.pageUrl;
+    } else if (!missingPictures(s).some(m => m.slot === miss.slot)){ $('#fill-grid').innerHTML = ''; fillStatus('This one is filled. Go on to the next with Skip.'); return; }
     $('#fill-slidehead').textContent = `${s.headline || `Slide ${i + 1}`} · should show: ${miss.terms[0] || 'a picture'}`;
     $('#fill-query').value = miss.terms[0] || '';
     fillSearch(miss.terms.slice(1));
@@ -7980,7 +8052,7 @@ function fillCell(r, imEl){
 }
 let fillPlacing = false;
 async function fillAccept(r){
-  const { s, i, miss } = fillList[fillPos];
+  const { s, i, miss, im: old } = fillList[fillPos];
   if (miss){
     if (fillPlacing) return;
     fillPlacing = true;
@@ -7988,6 +8060,7 @@ async function fillAccept(r){
     try {
       checkpoint();
       if (!await fillMissing(s, miss, r)){ fillStatus('That picture would not load. Try another.', true); return; }
+      if (old) s.images = s.images.filter(x => x !== old);
     } finally { fillPlacing = false; }
     refreshRailThumb(i); updateMissingBtn(); save();
     fillPos++; fillShow();
@@ -8006,6 +8079,11 @@ async function fillAccept(r){
   const im = await placeResultOnSlide(s, r);
   if (!im){ toast('That image failed to load — try another'); return; }
   refreshRailThumb(i); save();
+  fillPos++; fillShow();
+}
+function fillKeep(){
+  const { im } = fillList[fillPos];
+  if (im){ delete im.autoPick; updateMissingBtn(); save(); }
   fillPos++; fillShow();
 }
 function fillSkip(){ fillPos++; fillShow(); }
@@ -12851,7 +12929,7 @@ async function findBadCuts(deck){
     const z = s.bundle && s.bundle.zones && s.bundle.zones['visual_' + im.bundleSlot];
     if (!z || String((z.attrs || {}).shape || '').toLowerCase() !== 'cutout') continue;
     cutChecked.add(im.id + im.cutSrc.length);
-    try { const r = await cutReport(im.src, im.cutSrc); if (r.visible < 0.03 || (onPaper(r) && r.lost > 0.03)){ badCuts.set(im.id, im.cutSrc); found = true; } } catch (e){}
+    try { const r = await cutReport(im.src, im.cutSrc); if (r.visible < 0.03 || (!im.cutAsked && onPaper(r) && r.lost > 0.03)){ badCuts.set(im.id, im.cutSrc); found = true; } } catch (e){}
   }
   return found;
 }
@@ -13761,6 +13839,7 @@ async function placeBundleAsset(s, a){
     im.cutout = true; im.cutSrc = im.src;
   } else if (a.removeBg || shape === 'cutout'){
     let cut = null, fig = null;
+    if (a.removeBg) im.cutAsked = true;
     // "cutout" without "remove the background": a printed figure only loses the white paper around it
     if (!a.removeBg) try { fig = await figureCut(im.src); } catch (e){}
     if (fig) cut = fig.cut;
@@ -14198,8 +14277,15 @@ async function importLectureBundle(file, bg = null){
   // picture credits go into the speaker notes
   for (const s of d.slides) if (credits[s.id])
     s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');
+  // look the pictures over straight away (the slides are already on screen if this lecture is open)
+  if (!bg && missingCount(d)){
+    if (state.deck === d){ refreshAll(); await saveDeckNow(); }
+    toast('Fixing pictures the bundle had wrong…', 30000);
+  }
+  const fix = await autoFixPictures(d, !bg);
+  placed += fix.back + fix.picked; failed -= fix.back + fix.picked; dead = Math.max(0, Math.min(dead - fix.picked, failed));
   bundleLive = null;
-  if (bg){ await measureDeckPictures(d); bg.done(d, placed, failed, dead); return d; }
+  if (bg){ await measureDeckPictures(d); bg.done(d, placed, failed, dead, fix.picked); return d; }
   if (!state.deck || state.deck.id !== d.id){
     // another lecture was opened meanwhile: save this one with its pictures (unless it was deleted)
     const all = deckIndex(), e = all.find(x => x.id === d.id);
@@ -14207,13 +14293,13 @@ async function importLectureBundle(file, bg = null){
     await putDeck(d);
     Object.assign(e, { title: d.title || 'Untitled deck', updated: Date.now(), count: d.slides.length });
     saveIndex(all);
-    toast(`“${d.title}” has all its pictures now: ${placed} placed${failed ? `, ${failed} could not be placed` : ''}`, 6000);
+    toast(`“${d.title}” has all its pictures now: ${placed} placed${failed ? `, ${failed} could not be placed` : ''}${pickedNote(fix.picked)}`, 6000);
     return d;
   }
   refreshAll();
   await saveDeckNow();
   toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
-    + (failed ? `, ${failed} could not be placed (click “⚠ Fix pictures” on the left)${deadLinks(failed, dead)}` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
+    + (failed ? `, ${failed} could not be placed (click “⚠ Fix pictures” on the left)${deadLinks(failed, dead)}` : '') + pickedNote(fix.picked) + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
   return d;
 }
 
@@ -14246,7 +14332,7 @@ async function runBundleJob(text, onStep){
       while (!navigator.onLine) await sleepMs(3000);    // offline: wait instead of losing pictures
       onStep(i, of, title);
     },
-    done: (d, placed, failed, dead) => { out = { json: JSON.stringify(d), placed, failed, dead }; }
+    done: (d, placed, failed, dead, picked) => { out = { json: JSON.stringify(d), placed, failed, dead, picked }; }
   });
   return out;
 }
@@ -14292,10 +14378,11 @@ async function runBundleQueue(){
   showBundleJobs();
   if (b && b.made) toast(`${b.made} lecture${b.made === 1 ? ' is' : 's are'} ready, with ${b.placed} picture${b.placed === 1 ? '' : 's'}`
     + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (open them and click “⚠ Fix pictures”)${deadLinks(b.failed, b.dead)}` : '')
+    + (b.picked ? `. ${b.picked} with a wrong link ${b.picked === 1 ? 'was' : 'were'} replaced for you: look for “to check” on Home` : '')
     + (bundleJobs.some(j => j.status === 'failed') ? '. Some files could not be loaded, see Home' : ''), 12000);
 }
 async function doBundleJob(j){
-  bundleBatch = bundleBatch || { made: 0, placed: 0, failed: 0, dead: 0, short: [] };
+  bundleBatch = bundleBatch || { made: 0, placed: 0, failed: 0, dead: 0, picked: 0, short: [] };
   // already finished before a reload, or by another tab
   if (deckIndex().some(e => e.id === j.id)){ bundleJobs = bundleJobs.filter(x => x !== j); await bundleJobDrop(j); showBundleJobs(); return; }
   j.status = 'working'; j.at = 0; j.of = 0;
@@ -14316,7 +14403,7 @@ async function doBundleJob(j){
     await saveNewDeck(d, j.folder && folderName(j.folder) ? j.folder : null);
     bundleJobs = bundleJobs.filter(x => x !== j);
     await bundleJobDrop(j);
-    bundleBatch.made++; bundleBatch.placed += r.placed; bundleBatch.failed += r.failed; bundleBatch.dead += r.dead;
+    bundleBatch.made++; bundleBatch.placed += r.placed; bundleBatch.failed += r.failed; bundleBatch.dead += r.dead; bundleBatch.picked += r.picked;
     if (r.failed) bundleBatch.short.push(d.title);
     addDeckCard(d.id);
   } catch (e){
@@ -14696,8 +14783,11 @@ function deckCard(entry){
       const scaleWrap = el('div', '', `position:absolute;top:0;left:0;transform:scale(${scale});transform-origin:top left;width:${SLIDE_W}px;height:${SLIDE_H}px;pointer-events:none;`);
       scaleWrap.appendChild(renderSlide(d.slides[0], d, { index: 0, total: d.slides.length }));
       thumb.appendChild(scaleWrap);
-      const miss = missingCount(d);
-      if (miss){ const tag = el('span', 'dc-missing', '', `⚠ ${miss} missing picture${miss === 1 ? '' : 's'}`); tag.title = 'Open this deck, then click “⚠ Fix pictures” on the left'; thumb.appendChild(tag); }
+      const miss = missingCount(d), look = toCheck(d).length;
+      if (miss || look){
+        const tag = el('span', 'dc-missing', '', '⚠ ' + [miss ? `${miss} missing picture${miss === 1 ? '' : 's'}` : '', look ? `${look} to check` : ''].filter(Boolean).join(', '));
+        tag.title = 'Open this deck, then click the ⚠ button at the lower left'; thumb.appendChild(tag);
+      }
     }
   });
   const star = el('button', 'dc-star' + (entry.starred ? ' on' : ''), '', entry.starred ? '★' : '☆');
@@ -15635,6 +15725,7 @@ function wireUI(){
   $('#ask-close').addEventListener('click', () => askStatus(''));
   $('#btn-fill-figures').addEventListener('click', openFillFigures);
   $('#btn-fix-missing').addEventListener('click', openFixMissing);
+  $('#fill-keep').addEventListener('click', fillKeep);
   $('#fill-close').addEventListener('click', closeFill);
   $('#fill-skip').addEventListener('click', fillSkip);
   $('#fill-back').addEventListener('click', fillBack);
