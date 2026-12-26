@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LectureFlow — image-first presentation builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='18' fill='%230c2233'/><path d='M22 64 C 38 30, 62 30, 78 50' stroke='%2338bdf8' stroke-width='7' fill='none' stroke-linecap='round'/><circle cx='78' cy='50' r='8' fill='%232dd4bf'/></svg>">
-<link rel="stylesheet" href="styles.css?v=20261229a">
+<link rel="stylesheet" href="styles.css?v=20261230a">
 </head>
 <body>
 
@@ -808,6 +808,11 @@ Design: free-text notes
     <button id="fill-close" class="btn ghost">Done</button>
   </div>
   <div id="fill-slidehead" class="fill-slidehead"></div>
+  <div id="fill-now" class="fill-now" hidden>
+    <img id="fill-now-img" alt="The picture on the slide now">
+    <div><div class="muted">Chosen for you, because the bundle's link was wrong</div><b id="fill-now-title"></b><div id="fill-now-by" class="muted"></div><a id="fill-now-link" target="_blank" rel="noopener">See its page</a></div>
+    <button id="fill-keep" class="btn primary">✓ Keep this picture</button>
+  </div>
   <div class="ip-search">
     <input id="fill-query" type="search" placeholder="Refine the search…">
     <button id="fill-go" class="btn primary small">Search</button>
@@ -870,6 +875,6 @@ Design: free-text notes
 <div id="toast" hidden></div>
 
 <input type="file" id="file-draws" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-<script src="app.js?v=20261229a"></script>
+<script src="app.js?v=20261230a"></script>
 </body>
 </html>
