@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-27a';
+const APP_VERSION = '2026-12-28a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -12347,6 +12347,7 @@ function normBundleAssets(m){
     slide: parseInt(a.slide, 10),
     slot: bundleSlotNum(a.slot != null ? a.slot : 1),
     src: String(a.src),
+    label: a.label ? String(a.label) : '',
     removeBg: a.remove_bg === true || a.remove_bg === 'true',
     transparent: a.is_transparent === true || a.is_transparent === 'true',
     cite: a.cite ? String(a.cite) : '',
@@ -12682,12 +12683,41 @@ function cornerFloodCutout(src, tol = 38){
    a 400), and rate-limits full-size originals. So for a Wikimedia link try standard-width
    thumbnails first, then the original. Other links are tried as given. */
 const WIKI_WIDTHS = [960, 500, 1280];
+const WIKI_URL = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/([^/]+)\/(?:thumb\/)?([0-9a-f])\/([0-9a-f]{2})\/([^/?#]+)/i;
+/* what Wikimedia's catalogue says about each linked file: { missing } or { url, w }.
+   One request covers a whole bundle; if it can't be reached, links are simply tried as before. */
+const wikiFacts = new Map();
+const wikiFile = url => { const m = WIKI_URL.exec(url || ''); if (!m || m[1] !== 'commons') return null; try { return decodeURIComponent(m[4]).replace(/_/g, ' '); } catch (e){ return null; } };
+async function lookUpWiki(urls){
+  const want = [...new Set(urls.map(wikiFile))].filter(f => f && !f.includes('|') && !wikiFacts.has(f));
+  for (let i = 0; i < want.length; i += 40){
+    const part = want.slice(i, i + 40);
+    const api = 'https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=url%7Csize&redirects=1&format=json&formatversion=2&origin=*&titles='
+      + encodeURIComponent(part.map(f => 'File:' + f).join('|'));
+    let q = null;
+    for (let go = 0; go < 2 && !q; go++){
+      if (go) await sleepMs(2500);
+      try { q = (await getJSON(api, {}, 8000)).query; } catch (e){}
+    }
+    if (!q || !q.pages) return;
+    const step = (list, t) => { const r = (list || []).find(x => x.from === t); return r ? r.to : t; };
+    for (const f of part){
+      const title = step(q.redirects, step(q.normalized, 'File:' + f)), pg = q.pages.find(x => x.title === title);
+      const ii = pg && pg.imageinfo && pg.imageinfo[0];
+      if (ii && ii.url) wikiFacts.set(f, { url: ii.url, w: ii.width });
+      else if (pg && pg.missing === true && !pg.known) wikiFacts.set(f, { missing: true });
+    }
+  }
+}
 function bundleUrlCandidates(url){
-  const m = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/([^/]+)\/(?:thumb\/)?([0-9a-f])\/([0-9a-f]{2})\/([^/?#]+)/i.exec(url || '');
+  const fact = wikiFacts.get(wikiFile(url));
+  const m = WIKI_URL.exec((fact && fact.url) || url || '');      // a renamed file is fetched from its new address
   if (!m) return [url];
   const [, proj, a, ab, file] = m;
   const base = `https://upload.wikimedia.org/wikipedia/${proj}`;
   const svg = /\.svg$/i.test(file);
+  // a small picture has no 960px copy: take the picture itself
+  if (fact && fact.w && fact.w <= 960 && !svg) return [`${base}/${a}/${ab}/${file}`, ...(fact.w > 500 ? [`${base}/thumb/${a}/${ab}/${file}/500px-${file}`] : [])];
   const thumbs = WIKI_WIDTHS.map(w => `${base}/thumb/${a}/${ab}/${file}/${w}px-${file}${svg ? '.png' : ''}`);
   return [...new Set([...thumbs, `${base}/${a}/${ab}/${file}`])];
 }
@@ -12720,7 +12750,12 @@ function cutoutIsPale(src){
    moment doesn't turn into a burst of extra requests. Other sites: direct, then the proxy. */
 async function urlToDataURL(u){
   const res = await fetch(u);
-  if (!res.ok){ const e = new Error('http ' + res.status); e.status = res.status; throw e; }
+  if (!res.ok){
+    const e = new Error('http ' + res.status); e.status = res.status;
+    // the image proxy says 404 whatever went wrong; the picture site's own answer is in its message
+    if (/images\.weserv\.nl/.test(u)) try { e.inner = +(/returned error: (\d+)/.exec(await res.text()) || [])[1] || 0; } catch (x){}
+    throw e;
+  }
   const blob = await res.blob();
   if (!/^image\//.test(blob.type) && blob.size < 2000) throw new Error('not an image');
   const raw = await blobToDataURL(blob);
@@ -12739,7 +12774,8 @@ async function fetchBundlePicture(url, outFmt){
       try { return await urlToDataURL(v); }
       catch (e){
         if (e.status === 429 && wiki) wikiBusy = true;
-        if (wiki && v === u && (e.status === 400 || e.status === 404)){ refused = true; break; }  // width not offered
+        const said = v === u ? e.status : e.inner;
+        if (wiki && (said === 400 || said === 404)){ refused = true; break; }  // width not offered
       }
     }
     if (!wiki) break;
@@ -13877,6 +13913,7 @@ function applyBundleExtras(d, meta, lecture){
   }
 }
 
+const deadLinks = (failed, dead) => !dead ? '' : `. ${dead === failed ? (dead === 1 ? 'That link points' : 'Those links point') : dead === 1 ? 'One of those links points' : dead + ' of those links point'} to a file Wikimedia doesn't have`;
 let bundleLive = null;      // the lecture whose pictures are loading right now
 async function importLectureBundle(file, bg = null){
   let parsed;
@@ -13896,8 +13933,9 @@ async function importLectureBundle(file, bg = null){
   if (d.slides.some(x => x.bundleRoadmap)) d.slides = d.slides.filter(x => !x.recap);
   let placed = 0, failed = 0;
   const credits = {};
-  let assetN = 0, retries = 6;
+  let assetN = 0, retries = 6, dead = 0;
   wikiBusy = false;
+  await lookUpWiki(parsed.assets.map(a => a.src));
   for (const a of parsed.assets){
     if (bg) await bg.step(parsed.assets.indexOf(a), parsed.assets.length, d.title);
     if (/^https?:/i.test(a.src || '')) toast(`Loading pictures… ${++assetN}`, 2500);
@@ -13907,7 +13945,8 @@ async function importLectureBundle(file, bg = null){
     if (!s.bundle) s.bundle = { zones: {}, placement: '', visuals: {} };
     let ok = false;
     const web = /^https?:/i.test(a.src || '');
-    for (let go = 0; ; go++){
+    const gone = !!(wikiFacts.get(wikiFile(a.src)) || {}).missing;      // no such file: nothing to wait for
+    for (let go = 0; !gone; go++){
       try { ok = !!(await (bg ? withinTime(placeBundleAsset(s, a), 90000, im => { s.images = s.images.filter(x => x !== im); }) : placeBundleAsset(s, a))); } catch (e){}
       // nobody is waiting on a background import, so a busy picture site gets more chances
       if (ok || !bg || !web || go > 1 || retries-- <= 0) break;
@@ -13916,7 +13955,9 @@ async function importLectureBundle(file, bg = null){
     if (ok) placed++;
     else {
       failed++;
-      s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + `Picture not loaded (VISUAL_${a.slot}): ${a.src && !/^data:/.test(a.src) ? a.src : 'embedded image'}. Add it with Picture search, or download it and drop it on the slide.`;
+      if (gone) dead++;
+      s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + (gone ? `Picture not loaded (VISUAL_${a.slot}): the bundle's link is wrong. Wikimedia has no file named “${wikiFile(a.src)}”${a.label ? ` (it should show: ${a.label})` : ''}. Add one with Picture search, or download it and drop it on the slide.`
+        : `Picture not loaded (VISUAL_${a.slot}): ${a.src && !/^data:/.test(a.src) ? a.src : 'embedded image'}. Add it with Picture search, or download it and drop it on the slide.`);
     }
     if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
   }
@@ -13926,7 +13967,7 @@ async function importLectureBundle(file, bg = null){
   for (const s of d.slides) if (credits[s.id])
     s.notes = (s.notes ? s.notes.replace(/\s+$/, '') + '\n\n' : '') + 'Image credits: ' + credits[s.id].join('; ');
   bundleLive = null;
-  if (bg){ await measureDeckPictures(d); bg.done(d, placed, failed); return d; }
+  if (bg){ await measureDeckPictures(d); bg.done(d, placed, failed, dead); return d; }
   if (!state.deck || state.deck.id !== d.id){
     // another lecture was opened meanwhile: save this one with its pictures (unless it was deleted)
     const all = deckIndex(), e = all.find(x => x.id === d.id);
@@ -13940,7 +13981,7 @@ async function importLectureBundle(file, bg = null){
   refreshAll();
   await saveDeckNow();
   toast(`Bundle loaded: ${d.slides.length} slides, ${placed} picture${placed === 1 ? '' : 's'} placed`
-    + (failed ? `, ${failed} could not be placed (see each slide's speaker notes)` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
+    + (failed ? `, ${failed} could not be placed (see each slide's speaker notes)${deadLinks(failed, dead)}` : '') + (d.fillIn ? ' (fill-in mode)' : '') + ` · LectureFlow ${APP_VERSION}`, 9000);
   return d;
 }
 
@@ -13973,7 +14014,7 @@ async function runBundleJob(text, onStep){
       while (!navigator.onLine) await sleepMs(3000);    // offline: wait instead of losing pictures
       onStep(i, of, title);
     },
-    done: (d, placed, failed) => { out = { json: JSON.stringify(d), placed, failed }; }
+    done: (d, placed, failed, dead) => { out = { json: JSON.stringify(d), placed, failed, dead }; }
   });
   return out;
 }
@@ -14018,11 +14059,11 @@ async function runBundleQueue(){
   bundleBatch = null;
   showBundleJobs();
   if (b && b.made) toast(`${b.made} lecture${b.made === 1 ? ' is' : 's are'} ready, with ${b.placed} picture${b.placed === 1 ? '' : 's'}`
-    + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (see the speaker notes there)` : '')
+    + (b.failed ? `. ${b.failed} could not be placed, in: ${b.short.join(', ')} (see the speaker notes there)${deadLinks(b.failed, b.dead)}` : '')
     + (bundleJobs.some(j => j.status === 'failed') ? '. Some files could not be loaded, see Home' : ''), 12000);
 }
 async function doBundleJob(j){
-  bundleBatch = bundleBatch || { made: 0, placed: 0, failed: 0, short: [] };
+  bundleBatch = bundleBatch || { made: 0, placed: 0, failed: 0, dead: 0, short: [] };
   // already finished before a reload, or by another tab
   if (deckIndex().some(e => e.id === j.id)){ bundleJobs = bundleJobs.filter(x => x !== j); await bundleJobDrop(j); showBundleJobs(); return; }
   j.status = 'working'; j.at = 0; j.of = 0;
@@ -14043,7 +14084,7 @@ async function doBundleJob(j){
     await saveNewDeck(d, j.folder && folderName(j.folder) ? j.folder : null);
     bundleJobs = bundleJobs.filter(x => x !== j);
     await bundleJobDrop(j);
-    bundleBatch.made++; bundleBatch.placed += r.placed; bundleBatch.failed += r.failed;
+    bundleBatch.made++; bundleBatch.placed += r.placed; bundleBatch.failed += r.failed; bundleBatch.dead += r.dead;
     if (r.failed) bundleBatch.short.push(d.title);
     addDeckCard(d.id);
   } catch (e){
