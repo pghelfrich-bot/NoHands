@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-30a';
+const APP_VERSION = '2026-12-31a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -319,6 +319,9 @@ const SLIDE_CSS = `
   color:#f4f8fb;text-shadow:0 1px 4px rgba(0,0,0,.9),0 0 12px rgba(0,0,0,.65)}
 .slide.bg-toned.bg-light .lf-frame{border-color:rgba(20,32,44,.22)}
 .slide .lf-img.graphic img{filter:none}
+/* shadow=none (lecture bundles): flat on the slide, and a photo gets square corners */
+.slide .lf-img.flat img{box-shadow:none;filter:none}
+.slide .lf-img.flat:not(.oval) img{border-radius:0}
 .slide .lf-back{position:absolute;z-index:-1;pointer-events:none}
 .slide .lf-back.soft{inset:4px;background:rgba(250,248,243,.86);box-shadow:0 0 22px 24px rgba(250,248,243,.86);border-radius:20px}
 .slide .lf-back.paper{inset:-16px;background:#faf8f3;border-radius:3px}
@@ -4844,6 +4847,7 @@ function renderImages(root, slide, opts){
     node.dataset.id = im.id;
     node.dataset.sel = 'img:' + im.id;
     if (im.click) node.dataset.click = im.click;
+    if (im.flat) node.classList.add('flat');
     if (im.draw){
       // a board drawing: shown on the presenter/full versions, an empty frame on the projector
       node.classList.add('lf-draw');
@@ -7400,7 +7404,8 @@ function bgStatus(msg, isErr){
   st.classList.toggle('err', !!isErr);
 }
 
-async function setBackgroundFromResult(r){
+const setBackgroundFromResult = r => picBusy(state.deck, () => 1, () => setBackgroundNow(r));
+async function setBackgroundNow(r){
   if (!guardDeck()) return;
   checkpoint();
   toast('Setting background…', 6000);
@@ -7730,7 +7735,8 @@ async function writeBottomLines(){
   } finally { btn.disabled = false; }
 }
 
-async function insertImageFromResult(r, at){
+const insertImageFromResult = (r, at) => picBusy(state.deck, () => 1, () => insertImageNow(r, at));
+async function insertImageNow(r, at){
   const s = cur();
   if (!s){ toast('Open a deck first'); return; }
   // on a scene slide, a clicked image fills the next empty subject (cut out, labelled)
@@ -7754,7 +7760,7 @@ async function insertImageFromResult(r, at){
   if (!im.bundleSlot) im.border = $('#ip-border').checked;      // a bundle spot has its own frame
   refreshAll();
   toast('Image inserted' + (im.attr.author ? ` — ${im.attr.author} / ${im.attr.sourceName}` : ''));
-  if ($('#ip-cutout').checked) await applyCutout(im);
+  if ($('#ip-cutout').checked) await applyCutoutNow(im);
   if (cur() === s) renderEditor();
   refreshRailThumb(state.deck.slides.indexOf(s));
   save();
@@ -7809,6 +7815,7 @@ async function fillMissing(s, miss, r){
     let dim;
     try { dim = await loadImageDim(im.src); } catch (e){ return null; }
     Object.assign(im, miss.z ? fitRect(dim.w, dim.h, miss.z) : defaultImagePlacement(s, dim.w, dim.h));
+    if (miss.z && miss.z.attrs && noShadow(miss.z.attrs.shadow)) im.flat = true;
     im.altFor = imgFingerprint(im);
     s.images.push(im);
     await embedImage(im);
@@ -7910,8 +7917,9 @@ async function openFixMissing(){
   const btn = $('#btn-fix-missing');
   btn.disabled = true; btn.textContent = 'Fixing pictures…';
   let back = 0, mended = 0;
+  const work = picStart(deck, () => damaged(deck).length + missingCount(deck));
   try { checkpoint(); mended = await repairCuts(deck); back = await retryMissing(deck); }
-  finally { fixing = false; btn.disabled = false; }
+  finally { picWork.delete(work); fixing = false; btn.disabled = false; }
   if (state.deck !== deck){ if (back || mended) await putDeck(deck); updateMissingBtn(); return; }
   if (back || mended){ refreshAll(); save(); measureSoon(); }
   updateMissingBtn();
@@ -8051,7 +8059,8 @@ function fillCell(r, imEl){
   return resultCell(r, imEl, () => fillAccept(r));
 }
 let fillPlacing = false;
-async function fillAccept(r){
+const fillAccept = r => picBusy(state.deck, () => 1, () => fillAcceptNow(r));
+async function fillAcceptNow(r){
   const { s, i, miss, im: old } = fillList[fillPos];
   if (miss){
     if (fillPlacing) return;
@@ -8119,7 +8128,8 @@ async function autoFillPlain(s){
   return null;
 }
 
-async function fillAuto(){
+const fillAuto = () => { let left = () => 1; return picBusy(state.deck, () => left(), () => fillAutoNow(f => { left = f; })); };
+async function fillAutoNow(count){
   const btn = $('#fill-auto');
   btn.disabled = true;
   fillCancelled = false;
@@ -8128,6 +8138,7 @@ async function fillAuto(){
   const smart = !!settings.anthropicKey;
   let done = 0, placed = 0, fromBook = 0;
   const missed = [];
+  count(() => fillCancelled ? 1 : todo.length - done);
   $('#fill-progress').textContent = `Auto-filling… 0 of ${todo.length}`;
   const one = async ({ s, i }) => {
     if (fillCancelled) return;
@@ -8494,6 +8505,7 @@ async function askFindImage(s, op){
       if (old.edge && !im.cutout) im.edge = true;
       if (old.shape && !im.cutout) im.shape = old.shape;
       if (old.wrap) im.wrap = true;
+      if (old.flat) im.flat = true;
       s.images.splice(s.images.indexOf(im), 1);
       s.images.splice(s.images.indexOf(old), 1, im);
       s.annotations.forEach(a => { if (a.img === old.id) a.img = im.id; });
@@ -8732,6 +8744,7 @@ async function askClaude(){
   if (r.jobs.length){
     fillCancelled = false;
     let k = 0;
+    await picBusy(deck, () => r.jobs.length - Math.max(0, k - 1), async () => {
     for (const job of r.jobs){
       k++;
       show(job.kind === 'find' ? `finding “${job.op.query}” (${k} of ${r.jobs.length})…` : `cutting out a picture (${k} of ${r.jobs.length})…`, true);
@@ -8743,6 +8756,7 @@ async function askClaude(){
       } catch (e){ notes.push(job.kind === 'find' ? `could not place “${job.op.query}”` : 'could not cut that picture out'); }
       redraw(job.s);
     }
+    });
   }
 
   // 2. pictures for new or rebuilt slides, two at a time
@@ -8753,7 +8767,7 @@ async function askClaude(){
     let done = 0, placed = 0;
     show(`finding pictures 0 of ${todo.length}…`, true);
     const queue = todo.slice();
-    await Promise.all(Array.from({ length: Math.min(2, queue.length) }, async () => {
+    await picBusy(deck, () => todo.length - done, () => Promise.all(Array.from({ length: Math.min(2, queue.length) }, async () => {
       while (queue.length){
         const s = queue.shift();
         try {
@@ -8764,7 +8778,7 @@ async function askClaude(){
         redraw(s);
         show(`finding pictures ${done} of ${todo.length}…`, true);
       }
-    }));
+    })));
     notes.push(`pictures found for ${placed} of ${todo.length} slide${todo.length === 1 ? '' : 's'}${placed < todo.length ? ' (pick the rest in the Images panel)' : ''}`);
   }
 
@@ -9401,7 +9415,8 @@ function blurImageDataURL(src, blurPx, refW = 1280){
 
 /* ================= cutout (background removal) ================= */
 
-async function applyCutout(im, opts = {}){
+const applyCutout = (im, opts) => picBusy(state.deck, () => 1, () => applyCutoutNow(im, opts));
+async function applyCutoutNow(im, opts = {}){
   if (im.cutout){ im.cutout = false; return; }
   if (im.cutSrc){ im.cutout = true; return; }
   // HD pass requested but no usable paid key → fall back to free local, and say so
@@ -9704,6 +9719,64 @@ function slidesHTML(deck){
   const credits = renderCreditsSlide(deck);
   if (credits) html += '\n' + credits.outerHTML;
   return html;
+}
+
+/* Pictures being worked on right now: one entry per job, { deck, left() }, where left() is how many
+   pictures that job still has to do. Exports wait for a deck's jobs, so no file goes out half done. */
+const picWork = new Set();
+function picStart(deck, left = () => 1){ const w = { deck, left }; picWork.add(w); return w; }
+async function picBusy(deck, left, run){
+  const w = picStart(deck, left);
+  try { return await run(); } finally { picWork.delete(w); }
+}
+const picJobs = ids => [...picWork].filter(w => w.deck && ids.includes(w.deck.id));
+/* resolves true when the pictures of these decks are finished (or the teacher said to export anyway),
+   false when they cancelled. click: the export opens a window, which browsers only allow right after a click. */
+let picWaiting = false;
+function picturesReady(ids, { click = false } = {}){
+  if (!picJobs(ids).length) return Promise.resolve(true);
+  if (picWaiting) return Promise.resolve(false);
+  picWaiting = true;
+  return new Promise(done => {
+    const dlg = $('#pic-wait'), go = $('#pic-wait-go'), no = $('#pic-wait-cancel');
+    let calm = 0, timer = 0;
+    const end = ok => {
+      clearInterval(timer); picWaiting = false;
+      dlg.oncancel = go.onclick = no.onclick = null;
+      if (dlg.open) dlg.close();
+      done(ok);
+    };
+    const look = () => {
+      const jobs = picJobs(ids);
+      if (!jobs.length){
+        if (++calm < 3) return;                       // one job can start right after another
+        if (!click) return end(true);
+        clearInterval(timer);
+        $('#pic-wait-title').textContent = 'The pictures are finished';
+        $('#pic-wait-text').textContent = 'Your slides are ready to print.'; go.title = '';
+        go.textContent = 'Open the print window'; go.className = 'btn primary';
+        return;
+      }
+      calm = 0;
+      const n = jobs.reduce((k, w) => k + Math.max(0, w.left() || 0), 0);
+      $('#pic-wait-title').textContent = n ? `${n} picture${n === 1 ? '' : 's'} left to finish` : 'Finishing the last pictures';
+      $('#pic-wait-text').textContent = (n === 1 ? 'It is' : 'They are') + ' still loading or having the background removed. '
+        + (click ? 'Keep this open, and you can print as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.' : 'The export starts by itself as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.');
+      go.textContent = 'Export now anyway'; go.className = 'btn ghost';
+      go.title = 'Pictures that are not finished will be missing or keep their background';
+    };
+    go.onclick = () => end(true);
+    no.onclick = () => end(false);
+    dlg.oncancel = e => { e.preventDefault(); end(false); };
+    look();
+    timer = setInterval(look, 200);
+    dlg.showModal();
+  });
+}
+/* an export from the menu: only once this lecture's pictures are finished */
+async function exportWhenReady(run, opts){
+  if (!guardDeck()) return;
+  if (await picturesReady([state.deck.id], opts)) await run();
 }
 
 async function ensureEmbedded(deck){
@@ -10118,7 +10191,17 @@ html,body{margin:0;padding:0}
 .slide{page-break-after:always;break-after:page}
 </style></head><body>${slidesHTML(forExport(deck))}</body></html>`);
   w.document.close();
-  setTimeout(() => { try { w.focus(); w.print(); } catch (e) {} }, 600);
+  // print once every picture in that window has appeared
+  const imgs = [...w.document.images];
+  const shown = () => imgs.filter(i => i.complete).length;
+  for (let t = 0; !w.closed && shown() < imgs.length && t < 100; t++){
+    if (t % 5 === 4) toast(`Getting the pictures ready to print… ${imgs.length - shown()} left`, 3000);
+    await sleepMs(200);
+  }
+  await Promise.race([Promise.allSettled(imgs.map(i => i.decode ? i.decode() : null)), sleepMs(8000)]);
+  await sleepMs(600);
+  if (w.closed) return;
+  try { w.focus(); w.print(); } catch (e) {}
   toast('Use the print dialog → “Save as PDF”');
 }
 
@@ -10735,15 +10818,15 @@ async function exportPPTX(opts = {}){
         // oval vignette: white ring behind, photo cropped to an ellipse inside it
         const b = im.borderW != null ? im.borderW : 5;
         sl.addShape('ellipse', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' },
-          shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } });
+          ...(im.flat ? {} : { shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } }) });
         sl.addImage({ data, altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b),
           rounding: true, sizing: { type: 'cover', w: I(im.w - 2 * b), h: I(im.h - 2 * b) } });
       } else if (im.border && !im.cutout){
         // white frame drawn behind, photo inset by the border width (matches the editor)
         const b = im.borderW != null ? im.borderW : 7;
-        sl.addShape(im.borderW != null ? 'rect' : 'roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.03,
+        sl.addShape(im.borderW != null || im.flat ? 'rect' : 'roundRect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), rectRadius: 0.03,
           fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' },
-          shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } });
+          ...(im.flat ? {} : { shadow: { type: 'outer', color: '060E18', blur: 9, offset: 3, angle: 90, opacity: 0.34 } }) });
         sl.addImage({ data, altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b),
           sizing: { type: 'cover', w: I(im.w - 2 * b), h: I(im.h - 2 * b) } });
       } else {
@@ -12110,6 +12193,7 @@ async function runCourseExport(){
   const want = { slides: $('#cx-slides').checked, handout: $('#cx-handout').checked, clean: $('#cx-clean').checked,
                  reading: $('#cx-reading').checked && !$('#cx-reading').disabled, overview: $('#cx-overview').checked };
   const asCC = $('#cx-format').value === 'imscc';
+  if (!await picturesReady(c.lectures.filter(l => ids.includes(l.id)).map(l => l.deckId))) return;
   c.bookCredit = $('#cx-credit').value.trim();
   putCourse(c);
   const credit = c.bookCredit;
@@ -12575,6 +12659,7 @@ function normBundleAssets(m){
     transparent: a.is_transparent === true || a.is_transparent === 'true',
     cite: a.cite ? String(a.cite) : '',
     alt: String(a.alt || a.label || a.caption || ''),
+    shadow: a.shadow != null ? String(a.shadow) : '',
     shape: a.shape ? String(a.shape) : '', border: a.border != null ? String(a.border) : '',
     z: a.z_index != null ? +a.z_index : (a.z != null ? +a.z : null), click: a.click != null ? +a.click : null,
     animated: a.is_animated === true || a.is_animated === 'true' || /^gif$/i.test(a.type || ''),
@@ -13863,6 +13948,7 @@ async function placeBundleAsset(s, a){
   const bd = parseBorder(za.border != null ? za.border : a.border);
   if (bd){ im.borderW = bd.w; im.borderColor = bd.color; if (!im.oval && !im.cutout) im.border = true; }
   else if (bd === false){ im.borderW = 0; }
+  if (noShadow(za.shadow != null ? za.shadow : a.shadow)) im.flat = true;
   const zi = za.z_index != null ? +za.z_index : (za.z != null ? +za.z : a.z);
   if (zi != null && !isNaN(zi)) im.z = 10 + zi;
   const ck = za.click != null ? +za.click : a.click;
@@ -13895,6 +13981,7 @@ function hasTransparency(src){
 }
 
 /* "3px white", "4 #ffffff", "true", "none" → { w, color } (false = no border) */
+const noShadow = v => /^(none|no|false|off|0|0px)$/i.test(String(v == null ? '' : v).trim());
 function parseBorder(v){
   if (v == null || v === '') return null;
   const t = String(v).trim().toLowerCase();
@@ -14227,6 +14314,11 @@ function applyBundleExtras(d, meta, lecture){
 const deadLinks = (failed, dead) => !dead ? '' : `. ${dead === failed ? (dead === 1 ? 'That link points' : 'Those links point') : dead === 1 ? 'One of those links points' : dead + ' of those links point'} to a file Wikimedia doesn't have`;
 let bundleLive = null;      // the lecture whose pictures are loading right now
 async function importLectureBundle(file, bg = null){
+  const work = { deck: null, left: () => 1 };
+  try { return await importBundleNow(file, bg, work); }
+  finally { picWork.delete(work); if (bundleLive && bundleLive === work.deck) bundleLive = null; }   // saved with its pictures by now
+}
+async function importBundleNow(file, bg, work){
   let parsed;
   try { parsed = parseBundleHtml(await file.text()); }
   catch (e){ if (bg) throw e; toast('Could not read the bundle: ' + e.message, 9000); return null; }
@@ -14234,7 +14326,10 @@ async function importLectureBundle(file, bg = null){
   toast('Building the lecture from the bundle…', 4000);
   const deck = await buildPastedLecture(outline, { fill: false });
   if (!deck) { if (bg) throw new Error('its outline has no slides'); toast('The bundle\'s outline had no slides.', 8000); return null; }
-  const d = bundleLive = state.deck;
+  const d = bundleLive = work.deck = state.deck;
+  let at = 0;
+  work.left = () => parsed.assets.length - at;
+  if (parsed.assets.length) picWork.add(work);
   const bySrc = n => d.slides.find(x => x.srcNum === n && !x.recap);
   checkpoint();
   for (const [n, m] of Object.entries(meta)){
@@ -14248,6 +14343,7 @@ async function importLectureBundle(file, bg = null){
   wikiBusy = false;
   await lookUpWiki(parsed.assets.map(a => a.src));
   for (const a of parsed.assets){
+    at = parsed.assets.indexOf(a);
     if (bg) await bg.step(parsed.assets.indexOf(a), parsed.assets.length, d.title);
     if (/^https?:/i.test(a.src || '')) toast(`Loading pictures… ${++assetN}`, 2500);
     if (/upload\.wikimedia\.org/i.test(a.src || '')) await sleepMs(250);
@@ -14272,6 +14368,7 @@ async function importLectureBundle(file, bg = null){
     }
     if (a.cite) (credits[s.id] = credits[s.id] || []).push(`VISUAL_${a.slot}: ${a.cite}`);
   }
+  work.left = () => missingCount(d);        // the ones it is still trying to replace
   applyBundleExtras(d, meta, lecture);
   d.slides.forEach(flowBlocks);
   // picture credits go into the speaker notes
@@ -14875,6 +14972,7 @@ async function copyDeck(id){
 }
 
 async function downloadDeck(id){
+  if (!await picturesReady([id])) return;
   const d = await loadDeck(id);
   if (!d) return;
   downloadText(safeName(d.title) + '.lectureflow.json', JSON.stringify(d, null, 2), 'application/json');
@@ -15315,6 +15413,7 @@ function wireUI(){
     if (!ids.length) return;
     if (!settings.anthropicKey && !confirm('No Anthropic API key is set, so images will get a generic fallback description instead of an accurate one. Continue anyway?')) return;
     if (!confirm(`Re-describe every image in ${ids.length} deck${ids.length === 1 ? '' : 's'} and download the slides + accessible handout for each (one ZIP)?\n\nThis looks at each image with AI and can take a couple of minutes.`)) return;
+    if (!await picturesReady(ids)) return;
     const btn = $('#btn-bulk-access'); btn.disabled = true;
     try { await batchAccessibleExport(ids); }
     catch (e){ toast('Batch export failed — ' + (e.message || 'try again')); }
@@ -15354,12 +15453,12 @@ function wireUI(){
   const dd = $('#btn-export').closest('.dropdown');
   $('#btn-export').addEventListener('click', e => { e.stopPropagation(); dd.classList.toggle('open'); });
   document.addEventListener('click', () => dd.classList.remove('open'));
-  $('#export-drive').addEventListener('click', () => { dd.classList.remove('open'); driveSaveDeck(); });
-  $('#export-pptx').addEventListener('click', () => { dd.classList.remove('open'); exportPPTX(); });
+  $('#export-drive').addEventListener('click', () => { dd.classList.remove('open'); state.deck ? exportWhenReady(() => driveSaveDeck()) : driveSaveDeck(); });
+  $('#export-pptx').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(() => exportPPTX()); });
   // fill-in versions
   [['#exf-proj-pptx', 'projPptx'], ['#exf-proj-pdf', 'projPdf'], ['#exf-pres', 'pres'], ['#exf-guided', 'guided'], ['#exf-full', 'full']]
-    .forEach(([id, key]) => $(id).addEventListener('click', () => { dd.classList.remove('open'); exportFill(key); }));
-  $('#exf-zip').addEventListener('click', () => { dd.classList.remove('open'); exportFillAll(); });
+    .forEach(([id, key]) => $(id).addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(() => exportFill(key)); }));
+  $('#exf-zip').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(exportFillAll); });
   $('#fill-view').addEventListener('change', e => { editorFillView = e.target.value; renderEditor(); renderRail(); });
   $('#fill-proj').addEventListener('change', e => { checkpoint(); state.deck.projectorTheme = e.target.value; refreshAll(); });
   $('#fill-pres').addEventListener('change', e => { checkpoint(); state.deck.presenterStyle = e.target.value; refreshAll(); });
@@ -15367,10 +15466,10 @@ function wireUI(){
   $('#btn-outline-draws').addEventListener('click', () => pickDrawFiles('pending'));
   $('#paste-draws').addEventListener('click', () => pickDrawFiles('pending'));
   $('#file-draws').addEventListener('change', e => onDrawFilesPicked(e.target.files));
-  $('#export-pdf').addEventListener('click', () => { dd.classList.remove('open'); exportPDF(); });
-  $('#export-pdf-file').addEventListener('click', () => { dd.classList.remove('open'); exportSlidesPDF(); });
-  $('#export-html').addEventListener('click', () => { dd.classList.remove('open'); exportHTML(); });
-  $('#export-handout').addEventListener('click', () => { dd.classList.remove('open'); exportHandout(); });
+  $('#export-pdf').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(exportPDF, { click: true }); });
+  $('#export-pdf-file').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(exportSlidesPDF); });
+  $('#export-html').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(exportHTML); });
+  $('#export-handout').addEventListener('click', () => { dd.classList.remove('open'); exportWhenReady(exportHandout); });
   $('#export-outline').addEventListener('click', () => {
     dd.classList.remove('open');
     if (!guardDeck()) return;
