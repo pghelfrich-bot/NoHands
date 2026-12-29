@@ -1,4 +1,4 @@
-const APP_VERSION = '2027-01-02a';
+const APP_VERSION = '2027-01-03a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -9782,7 +9782,7 @@ const picJobs = ids => [...picWork].filter(w => w.deck && ids.includes(w.deck.id
 /* resolves true when the pictures of these decks are finished (or the teacher said to export anyway),
    false when they cancelled. click: the export opens a window, which browsers only allow right after a click. */
 let picWaiting = false;
-function picturesReady(ids, { click = false } = {}){
+function picturesReady(ids, { click = false, poster = false } = {}){
   if (!picJobs(ids).length) return Promise.resolve(true);
   if (picWaiting) return Promise.resolve(false);
   picWaiting = true;
@@ -9792,6 +9792,7 @@ function picturesReady(ids, { click = false } = {}){
     const end = ok => {
       clearInterval(timer); picWaiting = false;
       dlg.oncancel = go.onclick = no.onclick = null;
+      go.hidden = false;
       if (dlg.open) dlg.close();
       done(ok);
     };
@@ -9810,13 +9811,14 @@ function picturesReady(ids, { click = false } = {}){
       const n = jobs.reduce((k, w) => k + Math.max(0, w.left() || 0), 0);
       $('#pic-wait-title').textContent = n ? `${n} picture${n === 1 ? '' : 's'} left to finish` : 'Finishing the last pictures';
       $('#pic-wait-text').textContent = (n === 1 ? 'It is' : 'They are') + ' still loading or having the background removed. '
-        + (click ? 'Keep this open, and you can print as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.' : 'The export starts by itself as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.');
+        + (poster ? 'The poster look goes on by itself as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.' : click ? 'Keep this open, and you can print as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.' : 'The export starts by itself as soon as ' + (n === 1 ? 'it is' : 'they are') + ' done.');
       go.textContent = 'Export now anyway'; go.className = 'btn ghost';
       go.title = 'Pictures that are not finished will be missing or keep their background';
     };
     go.onclick = () => end(true);
     no.onclick = () => end(false);
     dlg.oncancel = e => { e.preventDefault(); end(false); };
+    go.hidden = poster;                                // it measures the pictures, so it needs them all
     look();
     timer = setInterval(look, 200);
     dlg.showModal();
@@ -14409,6 +14411,57 @@ async function posterDeck(d){
 /* the switch, the colour, and one slide's arrangement */
 const POSTER_ORDER = Object.keys(POSTER_COLORS);
 const posterColorFor = d => POSTER_ORDER[[...(d.title || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % POSTER_ORDER.length];
+function posterStart(d, go, color){
+  d.look = 'poster';
+  d.lookColor = color || d.lookColor || posterColorFor(d);
+  go();
+}
+/* the homepage: the poster look on (how = 'auto' or a colour) or off for every ticked lecture on show. Each one is
+   saved as it is finished, so stopping part way leaves whole lectures only. */
+async function bulkPoster(how){
+  const ids = shownSelection(), off = how === 'off', color = POSTER_COLORS[how] ? how : null;
+  if (!ids.length || picWaiting) return;
+  save.flush();                                        // the last edits of a lecture that was just open
+  if (!off && !await picturesReady(ids, { poster: true })) return;
+  if (picWaiting) return;
+  picWaiting = true;
+  const dlg = $('#pic-wait'), go = $('#pic-wait-go'), no = $('#pic-wait-cancel');
+  let stop = false, done = 0, already = 0;
+  const bad = [];
+  no.textContent = 'Stop'; go.hidden = true;
+  no.onclick = () => { stop = true; no.disabled = true; no.textContent = 'Stopping…'; };
+  dlg.oncancel = e => { e.preventDefault(); no.onclick(); };
+  $('#pic-wait-title').textContent = off ? 'Taking the poster look off' : 'Putting the poster look on';
+  dlg.showModal();
+  try {
+    for (const [i, id] of ids.entries()){
+      if (stop) break;
+      const name = (deckIndex().find(e => e.id === id) || {}).title || 'Untitled deck';
+      $('#pic-wait-text').textContent = `Lecture ${i + 1} of ${ids.length}: ${name}`;
+      await new Promise(r => setTimeout(r, 30));       // let the line above show
+      try {
+        const d = await loadDeck(id);
+        if (!d) throw new Error('not found');
+        if (off ? !d.look : d.look && (!color || d.lookColor === color)){ already++; continue; }
+        if (off){ d.slides.forEach(posterOff); delete d.look; }
+        else if (d.look) d.lookColor = color;
+        else posterStart(d, await posterDeck(d), color);
+        await putDeck(d);
+        if (state.deck && state.deck.id === id) state.deck = null;      // the copy in memory is the old one
+        done++;
+      } catch (e) { bad.push(name); }
+    }
+  } finally {
+    picWaiting = false;
+    dlg.oncancel = no.onclick = null; no.disabled = false; no.textContent = 'Cancel'; go.hidden = false;
+    if (dlg.open) dlg.close();
+    renderHome();
+  }
+  const L = n => `${n} lecture${n === 1 ? '' : 's'}`;
+  toast([done ? (off ? `Poster look off for ${L(done)}` : `Poster look on for ${L(done)}`) : stop || bad.length ? '' : `Nothing to change: the poster look is already ${off ? 'off' : 'on'}`,
+    done && already ? `${L(already)} already had it ${off ? 'off' : 'on'}` : '', stop ? 'Stopped, and the rest are unchanged' : '',
+    bad.length ? `Could not change ${bad.join(', ')}` : ''].filter(Boolean).join('. '), 7000);
+}
 async function togglePoster(){
   if (!guardDeck()) return;
   const d = state.deck, btn = $('#btn-poster');
@@ -14419,16 +14472,14 @@ async function togglePoster(){
     toast('Poster look off. Every slide is back where it was');
     return;
   }
-  if (!await picturesReady([d.id], { click: true })) return;
+  if (!await picturesReady([d.id], { poster: true })) return;
   if (state.deck !== d || d.look) return;
   btn.disabled = true;
   try {
     const go = await posterDeck(d);
     if (state.deck !== d) return;
     checkpoint();
-    d.look = 'poster';
-    if (!d.lookColor) d.lookColor = posterColorFor(d);
-    go();
+    posterStart(d, go);
     state.sel = null; refreshAll(); renderLayoutPanel();
     const kept = d.slides.filter(s => s.look && s.look.kind === 'plain').length;
     toast(`Poster look on${kept ? `. ${kept} slide${kept === 1 ? ' keeps its' : 's keep their'} own arrangement` : ''}. Pick a color beside the button, or click it again to go back`, 6000);
@@ -15412,6 +15463,15 @@ function updateBulkBar(){
     for (const f of folders()) mv.appendChild(new Option(f.name, f.id));
     mv.appendChild(new Option('No folder', 'none'));
   }
+  const po = $('#bulk-poster');
+  if (po){
+    po.hidden = !shown;
+    po.innerHTML = '';
+    po.appendChild(new Option(`◧ Poster look (${shown})…`, ''));
+    po.appendChild(new Option('Turn on, a color for each lecture', 'auto'));
+    for (const o of $('#look-color').options) po.appendChild(new Option(`Turn on, all ${o.text.toLowerCase()}`, o.value));
+    po.appendChild(new Option('Turn off', 'off'));
+  }
   const acc = $('#btn-bulk-access');
   if (acc){ acc.hidden = n === 0; acc.textContent = `♿ Accessible export (${n})`; }
 }
@@ -16052,6 +16112,7 @@ function wireUI(){
     const to = e.target.value;
     if (to) moveDecksToFolder(shownSelection(), to === 'none' ? null : to);
   });
+  $('#bulk-poster').addEventListener('change', e => { const how = e.target.value; e.target.value = ''; if (how) bulkPoster(how); });
   $('#btn-bulk-delete').addEventListener('click', async () => {
     const ids = [...homeSelected];
     if (!ids.length) return;
