@@ -1,4 +1,4 @@
-const APP_VERSION = '2027-01-03a';
+const APP_VERSION = '2027-01-04a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -14416,51 +14416,105 @@ function posterStart(d, go, color){
   d.lookColor = color || d.lookColor || posterColorFor(d);
   go();
 }
-/* the homepage: the poster look on (how = 'auto' or a colour) or off for every ticked lecture on show. Each one is
-   saved as it is finished, so stopping part way leaves whole lectures only. */
-async function bulkPoster(how){
-  const ids = shownSelection(), off = how === 'off', color = POSTER_COLORS[how] ? how : null;
-  if (!ids.length || picWaiting) return;
-  save.flush();                                        // the last edits of a lecture that was just open
-  if (!off && !await picturesReady(ids, { poster: true })) return;
-  if (picWaiting) return;
+/* the homepage: one job over several lectures, one at a time, with a progress box and a Stop button.
+   work(deck, say, id) handles one lecture; say(text) adds to the progress line, and throws once Stop is clicked. */
+const lecturesN = n => `${n} lecture${n === 1 ? '' : 's'}`;
+async function homeBatch(ids, title, work){
+  if (picWaiting) return null;
   picWaiting = true;
-  const dlg = $('#pic-wait'), go = $('#pic-wait-go'), no = $('#pic-wait-cancel');
-  let stop = false, done = 0, already = 0;
-  const bad = [];
+  const dlg = $('#pic-wait'), go = $('#pic-wait-go'), no = $('#pic-wait-cancel'), line = $('#pic-wait-text');
+  const out = { stop: false, bad: [] }, STOP = new Error('stopped');
   no.textContent = 'Stop'; go.hidden = true;
-  no.onclick = () => { stop = true; no.disabled = true; no.textContent = 'Stopping…'; };
+  no.onclick = () => { out.stop = true; no.disabled = true; no.textContent = 'Stopping…'; };
   dlg.oncancel = e => { e.preventDefault(); no.onclick(); };
-  $('#pic-wait-title').textContent = off ? 'Taking the poster look off' : 'Putting the poster look on';
+  $('#pic-wait-title').textContent = title;
   dlg.showModal();
   try {
     for (const [i, id] of ids.entries()){
-      if (stop) break;
+      if (out.stop) break;
       const name = (deckIndex().find(e => e.id === id) || {}).title || 'Untitled deck';
-      $('#pic-wait-text').textContent = `Lecture ${i + 1} of ${ids.length}: ${name}`;
-      await new Promise(r => setTimeout(r, 30));       // let the line above show
+      const at = `Lecture ${i + 1} of ${ids.length}: ${name}`;
+      line.textContent = at;
+      await sleepMs(30);                               // let the line above show
       try {
         const d = await loadDeck(id);
         if (!d) throw new Error('not found');
-        if (off ? !d.look : d.look && (!color || d.lookColor === color)){ already++; continue; }
-        if (off){ d.slides.forEach(posterOff); delete d.look; }
-        else if (d.look) d.lookColor = color;
-        else posterStart(d, await posterDeck(d), color);
-        await putDeck(d);
-        if (state.deck && state.deck.id === id) state.deck = null;      // the copy in memory is the old one
-        done++;
-      } catch (e) { bad.push(name); }
+        await work(d, t => { if (out.stop) throw STOP; line.textContent = `${at}. ${t}`; }, id);
+      } catch (e) { if (e !== STOP) out.bad.push(name); }
     }
   } finally {
     picWaiting = false;
     dlg.oncancel = no.onclick = null; no.disabled = false; no.textContent = 'Cancel'; go.hidden = false;
     if (dlg.open) dlg.close();
-    renderHome();
   }
-  const L = n => `${n} lecture${n === 1 ? '' : 's'}`;
+  return out;
+}
+/* the poster look on (how = 'auto' or a colour) or off for every ticked lecture on show. Each one is saved
+   as it is finished, so stopping part way leaves whole lectures only. */
+async function bulkPoster(how){
+  const ids = shownSelection(), off = how === 'off', color = POSTER_COLORS[how] ? how : null;
+  if (!ids.length || picWaiting) return;
+  save.flush();                                        // the last edits of a lecture that was just open
+  if (!off && !await picturesReady(ids, { poster: true })) return;
+  let done = 0, already = 0;
+  const run = await homeBatch(ids, off ? 'Taking the poster look off' : 'Putting the poster look on', async (d, say, id) => {
+    if (off ? !d.look : d.look && (!color || d.lookColor === color)){ already++; return; }
+    if (off){ d.slides.forEach(posterOff); delete d.look; }
+    else if (d.look) d.lookColor = color;
+    else posterStart(d, await posterDeck(d), color);
+    await putDeck(d);
+    if (state.deck && state.deck.id === id) state.deck = null;      // the copy in memory is the old one
+    done++;
+  });
+  if (!run) return;
+  renderHome();
+  const { stop, bad } = run, L = lecturesN;
   toast([done ? (off ? `Poster look off for ${L(done)}` : `Poster look on for ${L(done)}`) : stop || bad.length ? '' : `Nothing to change: the poster look is already ${off ? 'off' : 'on'}`,
     done && already ? `${L(already)} already had it ${off ? 'off' : 'on'}` : '', stop ? 'Stopped, and the rest are unchanged' : '',
     bad.length ? `Could not change ${bad.join(', ')}` : ''].filter(Boolean).join('. '), 7000);
+}
+/* the slides of every ticked lecture on show, as a PDF and a web page each, in one ZIP. The same files as
+   Export makes for one lecture; no AI, and the lectures themselves are not changed. */
+async function bulkSlides(){
+  const ids = shownSelection();
+  if (!ids.length || picWaiting) return;
+  save.flush();
+  if (!await picturesReady(ids)) return;
+  let zip;
+  try { zip = new (await ensureJSZip())(); }
+  catch (e){ toast('Could not load the ZIP library. Check your internet connection and try again', 7000); return; }
+  const used = new Set(), noPdf = [];
+  let done = 0;
+  const run = await homeBatch(ids, 'Exporting slides (PDF + HTML)', async (deck, say) => {
+    if (!deck.slides || !deck.slides.length) throw new Error('empty');
+    say('Loading the pictures');
+    await ensureEmbedded(deck);
+    if (deckHasMath(deck)) await ensureKatex().catch(() => {});
+    const ex = forExport(deck), html = standaloneHTML(ex);
+    let pdf = null;
+    const slide = (k, n) => say(`PDF slide ${k} of ${n}`);
+    try { pdf = await buildSlidesPDF(ex, { onProgress: slide }); }
+    catch (e){ say('Saving'); noPdf.push(deck.title || 'Untitled deck'); }       // say() throws again if it was Stop
+    const base = safeName(deck.title);
+    let name = base, n = 2;
+    while (used.has(name.toLowerCase())) name = base + '-' + (n++);
+    used.add(name.toLowerCase());
+    zip.file(name + '.html', html, { compression: 'DEFLATE', compressionOptions: { level: 3 } });
+    if (pdf) zip.file(name + ' - slides.pdf', pdf);       // already compressed
+    done++;
+  });
+  if (!run) return;
+  const { stop, bad } = run;
+  if (done){
+    toast('Making the ZIP…', 60000);
+    try {
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true });
+      const f = folderHere();
+      downloadBlob(safeName(f ? folderName(f) : 'LectureFlow') + '-slides.zip', blob);
+    } catch (e){ toast('Could not make the ZIP. Try fewer lectures at a time', 8000); return; }
+  }
+  toast([done ? `Downloaded ${lecturesN(done)} as ${noPdf.length === done ? 'HTML' : 'PDF and HTML'}, in one ZIP` : 'Nothing was exported', stop ? `Stopped${done ? ', so the ZIP has only the finished ones' : ''}` : '',
+    noPdf.length ? `No PDF could be made for ${noPdf.join(', ')}` : '', bad.length ? `Could not export ${bad.join(', ')}` : ''].filter(Boolean).join('. '), 8000);
 }
 async function togglePoster(){
   if (!guardDeck()) return;
@@ -15472,6 +15526,8 @@ function updateBulkBar(){
     for (const o of $('#look-color').options) po.appendChild(new Option(`Turn on, all ${o.text.toLowerCase()}`, o.value));
     po.appendChild(new Option('Turn off', 'off'));
   }
+  const sl = $('#btn-bulk-slides');
+  if (sl){ sl.hidden = !shown; sl.textContent = `⬇ PDF + HTML (${shown})`; }
   const acc = $('#btn-bulk-access');
   if (acc){ acc.hidden = n === 0; acc.textContent = `♿ Accessible export (${n})`; }
 }
@@ -16112,6 +16168,7 @@ function wireUI(){
     const to = e.target.value;
     if (to) moveDecksToFolder(shownSelection(), to === 'none' ? null : to);
   });
+  $('#btn-bulk-slides').addEventListener('click', bulkSlides);
   $('#bulk-poster').addEventListener('change', e => { const how = e.target.value; e.target.value = ''; if (how) bulkPoster(how); });
   $('#btn-bulk-delete').addEventListener('click', async () => {
     const ids = [...homeSelected];
