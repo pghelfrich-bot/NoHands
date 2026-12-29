@@ -1,4 +1,4 @@
-const APP_VERSION = '2026-12-31a';
+const APP_VERSION = '2027-01-02a';
 /* ============================================================
    LectureFlow — image-first presentation builder.
    Outline in → typed slides out. Content slides annotate a
@@ -241,6 +241,31 @@ const SLIDE_CSS = `
 .slide .lf-anncard.lf-take .lf-ann-num{width:28px;height:28px;font-size:14px}
 .slide .lf-anncard.lf-take .lf-ann-text{font-size:1.05em}
 .slide .lf-footer{position:absolute;z-index:40;font-size:13px;opacity:.55;bottom:18px;left:26px;letter-spacing:.5px}
+.slide.poster,.slide.poster.light,.slide.poster .serif{font-family:'LF Poster',ui-sans-serif,system-ui,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a1c1b}
+.slide.poster [data-box="headline"]{font-weight:800!important;letter-spacing:-.03em;line-height:.98!important;text-wrap:balance}
+.slide.poster .lf-block-h{letter-spacing:-.01em;line-height:1.1!important}
+.slide.poster .lf-block-step .lf-block-h{line-height:1.2!important}
+.slide.poster .lf-block-b{line-height:1.28!important}
+.slide.poster .lf-block-h + .lf-block-b{margin-top:5px!important}
+.slide.poster .lf-block-step > .lf-block-h + .lf-block-b{margin-top:0!important}
+.slide.poster .lf-block-num{font-weight:800!important}
+.slide.poster .lf-block.serif{font-style:normal!important;line-height:1.28!important}
+.slide.poster .lf-block.serif .lf-block-h{font-weight:700}
+.slide.poster[data-look="fine"] .lf-block-h{font-weight:500!important;line-height:1.26!important;letter-spacing:0}
+.slide.poster[data-type="title"] .lf-block-h{font-weight:500!important;line-height:1.24!important;letter-spacing:0}
+.slide.poster [data-box="kicker"]{letter-spacing:0!important;text-transform:none!important;opacity:1!important;font-weight:500!important}
+.slide.poster [data-box="presenter"]{opacity:1!important;font-weight:700}
+.slide.poster[data-type="title"] [data-box="callout"]{font-weight:600!important;line-height:1.16!important}
+.slide.poster [data-box="outcomes"] div{height:auto!important;white-space:normal!important;opacity:1!important}
+.slide.poster .lf-img.photo img{border-radius:0;box-shadow:none}
+.slide.poster .lf-img.cut img{filter:none}
+.slide.poster .lf-img.whole{mix-blend-mode:multiply}
+.slide.poster .lf-img.whole img{object-fit:contain}
+.slide.poster .lf-board-bottom{border-top:none;padding-top:0;line-height:1.2}
+.slide.poster[data-look="plain"] .lf-ann,.slide.poster[data-look="plain"] .lf-board-bottom{letter-spacing:-.015em}
+.slide.poster .lf-flow{display:none}
+.slide.poster .lf-footer{opacity:.75}
+.slide.poster.fv-presenter .lf-fill{color:#8c1220!important;border-bottom-color:rgba(140,18,32,.45)}
 .slide .lf-credit{position:absolute;z-index:40;bottom:15px;left:84px;right:170px;font-size:11px;opacity:.55;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .slide .lf-flow{position:absolute;z-index:40;right:26px;bottom:20px;opacity:.85}
@@ -937,7 +962,7 @@ function newDeck(){
   return { id: uid(), title:'', presenter:'', date:'', designNotes:'', accent:'indigo', slides:[], background:null, frame:true, motion:false, arrows:'none', textScale:1 };
 }
 function cur(){ return state.deck ? state.deck.slides[state.cur] : null; }
-function palette(deck){ return PALETTES[deck.accent] || PALETTES.indigo; }
+function palette(deck){ return deck.look ? posterPal(deck) : PALETTES[deck.accent] || PALETTES.indigo; }
 function isDark(slide){ return slide.theme ? slide.theme === 'dark' : slide.type !== 'content'; }
 
 function deckIndex(){
@@ -3931,20 +3956,20 @@ function fillViewFor(deck, opts = {}){
 function fillThemeOf(deck, fv){
   if (!deck.fillIn) return null;
   const proj = fv === 'projector' || (fv === 'presenter' && deck.presenterStyle === 'projector');
-  return proj ? { dark: deck.projectorTheme === 'dark' } : null;
+  return proj ? { dark: !deck.look && deck.projectorTheme === 'dark' } : null;
 }
 function renderSlide(slide, deck, opts = {}){
   textScale = deck.textScale || 1;
   const pal = palette(deck);
   const fv = fillViewFor(deck, opts);
   const fth = fillThemeOf(deck, fv);
-  const dark = fth ? fth.dark : isDark(slide);
+  const poster = !!deck.look, dark = poster ? false : fth ? fth.dark : isDark(slide);
   const accLine = dark ? pal.accent : pal.accentInk;
   // a slide can opt out of the deck's HD background (clean, write-over slides)
   const slideIdx = opts.index != null ? opts.index : deck.slides.indexOf(slide);
   // "photo on the first slide only": every later slide drops the photo for a plain warm-white (or theme-dark) ground
   const bgOff = deck.bgFirstOnly && slideIdx > 0;
-  const bg = (slide.noBg || fth || bgOff) ? null : deck.background;
+  const bg = (slide.noBg || fth || bgOff || poster) ? null : deck.background;
   // an explicit Dark/Light theme choice overrides the photo's auto-detected
   // brightness, so the Theme dropdown visibly controls text treatment over a
   // background (and lets you correct a mis-classified photo)
@@ -3952,7 +3977,7 @@ function renderSlide(slide, deck, opts = {}){
   const bgIsDark = toned ? dark : slide.theme === 'dark' ? true : slide.theme === 'light' ? false : (bg && bg.dark);
   const bgCls = (bg && bg.src) ? ' has-bg ' + (bgIsDark ? 'bg-dark' : 'bg-light') + (toned ? ' bg-toned' : '') : '';
   const cine = slide.type === 'content' && slide.images.length && effContentLayout(slide) === 'cinematic';
-  const root = el('div', 'slide ' + (dark ? 'dark' : 'light') + bgCls + (cine ? ' cine' : '') + (deck.frame ? ' framed' : ''));
+  const root = el('div', 'slide ' + (dark ? 'dark' : 'light') + bgCls + (cine ? ' cine' : '') + (deck.frame && !poster ? ' framed' : '') + (poster ? ' poster' : ''));
   root.dataset.type = slide.type;
   root.classList.add('fv-' + fv);
   if (fth) root.classList.add('fv-projlook');
@@ -3972,7 +3997,12 @@ function renderSlide(slide, deck, opts = {}){
     if (toned) root.appendChild(el('div', 'lf-bgscrim', `background:${hexA(veilColor(pal, dark), fade)};`));
   }
 
-  root.appendChild(motifSVG(pal, dark));
+  if (poster){
+    root.dataset.look = (slide.look && slide.look.kind) || '';
+    root.style.background = POSTER_PAPER;
+    for (const q of (slide.look && slide.look.panels) || [])
+      root.appendChild(el('div', 'lf-lookpanel', `position:absolute;left:${q.x}px;top:${q.y}px;width:${q.w}px;height:${q.h}px;z-index:1;background:${q.paper ? POSTER_PAPER : pal.accent};`));
+  } else root.appendChild(motifSVG(pal, dark));
 
   switch (slide.type){
     case 'title':    renderTitle(root, slide, deck, pal, dark, opts); break;
@@ -4000,7 +4030,7 @@ function renderSlide(slide, deck, opts = {}){
   renderTexts(root, slide, opts);
   renderOverlays(root, slide, deck, opts);
   renderFooter(root, slide, deck, pal, dark, opts);
-  if (deck.frame) root.appendChild(el('div', 'lf-frame', edgeFrameCss(slide)));
+  if (deck.frame && !poster) root.appendChild(el('div', 'lf-frame', edgeFrameCss(slide)));
   return root;
 }
 
@@ -4073,10 +4103,10 @@ function renderTitle(root, slide, deck, pal, dark, opts){
   const G = titleGeom(slide), up = G.up;
   const kx = centered ? 140 : 96, kw = centered ? 1000 : 1010;
   const ta = centered ? 'text-align:center;' : '';
-  appendBox(root, mkBox(slide, 'kicker', { x: kx, y: 232 - up, w: kw, fs: 16, z: 5 }, kicker,
+  if (!deck.look || deck.date) appendBox(root, mkBox(slide, 'kicker', { x: kx, y: 232 - up, w: kw, fs: 16, z: 5 }, kicker,
     `letter-spacing:3.5px;text-transform:uppercase;opacity:.8;color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};font-weight:600;${ta}`,
     { ...opts, editKey: 'date' }));
-  root.appendChild(el('div', '', `position:absolute;left:${centered ? 608 : 96}px;top:${272 - up}px;width:64px;height:5px;
+  if (!deck.look) root.appendChild(el('div', '', `position:absolute;left:${centered ? 608 : 96}px;top:${272 - up}px;width:64px;height:5px;
     border-radius:3px;background:${pal.accent};z-index:5;`));
   const txt = slide.headline || deck.title;
   appendBox(root, withSerif(mkBox(slide, 'headline',
@@ -4263,6 +4293,11 @@ function renderTakeaway(root, slide, deck, pal, dark, opts){
 function renderContent(root, slide, deck, pal, dark, opts){
   const accLine = dark ? pal.accent : pal.accentInk;
   const L = contentLayout(slide);
+  if (deck.look && slide.look && slide.look.kind !== 'plain'){
+    appendBox(root, withSerif(mkBox(slide, 'headline', { ...L.headline, z: 5 }, slide.headline || 'Slide headline', '', opts)));
+    if (slide.callout) appendBox(root, mkBox(slide, 'callout', { x: 48, y: 600, w: 1184, fs: 29, z: 35 }, slide.callout, 'font-weight:700;line-height:1.16;letter-spacing:-.01em;text-wrap:pretty;', { ...opts, editKey: 'callout' }));
+    return;
+  }
   root.dataset.conn = L.connectors ? '1' : '';
 
   // big centred quote layout
@@ -4277,7 +4312,7 @@ function renderContent(root, slide, deck, pal, dark, opts){
 
   // accent rule + headline
   const hbx = { ...L.headline, ...((slide.boxes && slide.boxes.headline) || {}) };
-  if (!slide.anchor) root.appendChild(el('div', '', `position:absolute;left:${arrangeKind(slide) === 'center' ? 613 : hbx.x}px;top:${Math.max(deck.frame ? 22 : 6, hbx.y - 14)}px;
+  if (!slide.anchor && !deck.look) root.appendChild(el('div', '', `position:absolute;left:${arrangeKind(slide) === 'center' ? 613 : hbx.x}px;top:${Math.max(deck.frame ? 22 : 6, hbx.y - 14)}px;
     width:54px;height:5px;border-radius:3px;background:${pal.accent};z-index:5;`));
   appendBox(root, withSerif(mkBox(slide, 'headline', { ...L.headline, z: 5 },
     slide.headline || 'Slide headline', 'font-weight:650;line-height:1.14;', opts)));
@@ -4848,6 +4883,7 @@ function renderImages(root, slide, opts){
     node.dataset.sel = 'img:' + im.id;
     if (im.click) node.dataset.click = im.click;
     if (im.flat) node.classList.add('flat');
+    if (im.whole) node.classList.add('whole');
     if (im.draw){
       // a board drawing: shown on the presenter/full versions, an empty frame on the projector
       node.classList.add('lf-draw');
@@ -4962,7 +4998,7 @@ function fillBlockHead(h, b, c){
   } else setMathContent(h, b.headline);
 }
 function renderBlocks(root, slide, pal, dark, opts){
-  const muted = blockBodyInk(dark, root.classList.contains('has-bg'));
+  const poster = root.classList.contains('poster'), muted = poster ? POSTER_INK : blockBodyInk(dark, root.classList.contains('has-bg'));
   for (const b of slide.blocks || []){
     const c = blockColors(b.accent, pal, dark);
     if (b.style === 'stat' && b.flowed) c.acc = blockColors('ochre', pal, dark).acc;
@@ -4985,6 +5021,8 @@ function renderBlocks(root, slide, pal, dark, opts){
         + (b.style === 'stat' && !BLOCK_NUM_RE.test(b.headline) ? `color:${b.color || c.acc};` : '')
         + (b.style === 'strike' ? `color:${c.muted};text-decoration:line-through;text-decoration-thickness:2px;` : ''));
       if (ex) setMathContent(h, b.headline.replace(/\s*:\s*$/, '')); else fillBlockHead(h, b, c);
+      const num = poster && b.style === 'open' && slide.type !== 'title' && posterNum(b.headline, b.hfs);
+      if (num){ h.style.paddingLeft = num.w.toFixed(1) + 'px'; h.style.textIndent = -num.w.toFixed(1) + 'px'; }
       if (opts && opts.editor){ h.dataset.edit = 'blockh:' + b.id; h.dataset.editable = '1'; }
       node.appendChild(h);
       if (ex) node.appendChild(document.createTextNode(': '));
@@ -5232,11 +5270,12 @@ function anchorPos(slide){
 }
 function renderAnchor(root, slide, deck, pal, dark){
   if (!slide.anchor) return;
-  const p = anchorPos(slide);
+  const own = deck.look && slide.look && slide.look.anchor, p = own || anchorPos(slide);
   const node = el('div', 'lf-runanchor', `position:absolute;left:${p.x}px;top:${p.y}px;max-width:760px;z-index:7;`
     + `font-size:13px;font-weight:600;letter-spacing:.4px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`
     + `color:${dark ? pal.accent2 : (pal.accentInk || pal.accent)};opacity:.9;font-style:italic;`);
   if (arrangeKind(slide) === 'center') Object.assign(node.style, { width: slide.boxes.headline.w + 'px', maxWidth: 'none', textAlign: 'center' });
+  if (own) Object.assign(node.style, { width: own.w + 'px', maxWidth: 'none', whiteSpace: 'normal', fontSize: '17px', lineHeight: '21px', letterSpacing: '0', opacity: 1, fontStyle: 'normal' });
   setMathContent(node, slide.anchor);
   root.appendChild(node);
 }
@@ -5270,7 +5309,7 @@ function edgeFrameCss(slide){
   return !e ? '' : e.left ? `left:${e.left}px;border-left:none;border-radius:0 8px 8px 0;` : `top:${e.top}px;border-top:none;border-radius:0 0 8px 8px;`;
 }
 function renderFooter(root, slide, deck, pal, dark, opts){
-  const edgeL = (edgePhoto(slide) || {}).left || 0;
+  const edgeL = deck.look && slide.look && slide.look.foot ? slide.look.foot - 26 : (edgePhoto(slide) || {}).left || 0;
   const i = opts.index ?? deck.slides.indexOf(slide);
   const n = opts.total ?? deck.slides.length;
   root.appendChild(el('div', 'lf-footer', edgeL ? `left:${edgeL + 26}px;` : '', `${i + 1} / ${n}`));
@@ -6295,6 +6334,10 @@ function updateToolbar(){
   if (!s) return;
   $('#type-select').value = s.type;
   $('#theme-select').value = s.theme || '';
+  $('#theme-select').disabled = !!state.deck.look;
+  $('#btn-poster').classList.toggle('active', !!state.deck.look);
+  $('#look-color').hidden = !state.deck.look;
+  if (state.deck.look) $('#look-color').value = state.deck.lookColor || 'sun';
   $('#slide-pos').textContent = `${state.cur + 1} / ${state.deck.slides.length}`;
   $('#speaker-notes').value = s.notes || '';
 }
@@ -6462,6 +6505,7 @@ function applyLayout(key){
   const s = cur();
   if (!s) return;
   checkpoint();
+  posterOff(s);
   restoreArrangement(s);
   s.layout = key;
   // clear manual geometry so the new layout's defaults apply cleanly
@@ -6477,6 +6521,7 @@ function applyLayout(key){
       if (z) Object.assign(im, fitRect(im.w, im.h, z));
     });
   }
+  if (state.deck.look) posterOn(s, [], state.deck, () => null);     // the poster look keeps this layout, in its colors
   state.sel = null;
   refreshAll();
   renderLayoutPanel();
@@ -9317,6 +9362,10 @@ async function figLibAddFile(file){
 function defaultImagePlacement(slide, natW, natH){
   const i = slide.images.length;
   // a new photo on a re-arranged slide takes the old one's place
+  if (slide.look && slide.look.cells){
+    const c = slide.look.cells.find(c => !slide.images.some(m => Math.abs(m.x - c.x) < 8 && Math.abs(m.y - c.y) < 8));
+    if (c) return c.edge ? { x: c.x, y: c.y, w: c.w, h: c.h, edge: true } : { ...fitRect(natW, natH, c), whole: true };
+  } else
   if (slide.arr && slide.arr.kind === 'pictures'){
     const c = (slide.arr.cells || []).find(c => !slide.images.some(m => m.wrap && Math.abs(m.x - c.x) < 8));
     if (c) return { ...c, edge: true, wrap: true };
@@ -9799,7 +9848,7 @@ function standaloneHTML(deck){
 <html lang="en"><head><meta charset="UTF-8">
 <title>${escHTML(deck.title)}</title>
 ${katexLink}<style>
-${SLIDE_CSS}
+${slideCSS(deck.look)}
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 body>.slide{position:fixed;top:50%;left:50%;display:none;transform-origin:center}
 body>.slide.on{display:block}
@@ -10043,7 +10092,7 @@ function rasterViaSVG(node, scale){
     const xhtml = new XMLSerializer().serializeToString(node);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W * scale}" height="${H * scale}" viewBox="0 0 ${W} ${H}">`
       + `<foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${W}px;height:${H}px;margin:0">`
-      + `<style><![CDATA[${SLIDE_CSS}]]></style>${xhtml}</div></foreignObject></svg>`;
+      + `<style><![CDATA[${slideCSS(node.classList && node.classList.contains('poster') || node.querySelector('.poster'))}]]></style>${xhtml}</div></foreignObject></svg>`;
     const img = new Image();
     img.onload = () => {
       try {
@@ -10185,7 +10234,7 @@ async function exportPDF(){
   if (!w){ toast('Pop-up blocked — allow pop-ups to export PDF'); return; }
   w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
 <title>${escHTML(deck.title)}</title>
-${katexLink}<style>${SLIDE_CSS}
+${katexLink}<style>${slideCSS(deck.look)}
 @page{size:1280px 720px;margin:0}
 html,body{margin:0;padding:0}
 .slide{page-break-after:always;break-after:page}
@@ -10319,9 +10368,10 @@ async function exportPPTX(opts = {}){
     const hex = [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('').toUpperCase();
     return m[4] != null && +m[4] < 1 ? { color: hex, transparency: Math.round((1 - +m[4]) * 100) } : { color: hex };
   };
-  const SERIF = 'Georgia', SANS = 'Arial';
+  const poster = !!deck.look, SERIF = poster ? 'Arial' : 'Georgia', SANS = 'Arial';
+  if (poster) await posterFontReady();
 
-  const bg = deck.background;
+  const bg = poster ? null : deck.background;
   const bgData = (!projAll && bg && bg.src && bg.src.startsWith('data:'))
     ? await blurImageDataURL(bg.src, bg.blur || 0) : null;
   // sharp (unblurred) variant for the first slide, when that option is set
@@ -10351,7 +10401,7 @@ async function exportPPTX(opts = {}){
     sl.addImage({ data, x: 0, y: 0, w: 13.333, h: 7.5, sizing: { type: 'cover', w: 13.333, h: 7.5 } });
   };
   const addFrame = (sl, dark, onBg = !!bgData, e = null) => {
-    if (!deck.frame) return;
+    if (!deck.frame || poster) return;
     if (e){
       // beside an edge photo: three sides, round the text only
       const o = { color: ((onBg && !photoToned(deck)) || dark) ? 'FFFFFF' : '141C2C', width: 1.5, transparency: onBg ? 30 : (dark ? 55 : 80) };
@@ -10396,7 +10446,7 @@ async function exportPPTX(opts = {}){
   let clickSeq = 0, usedClicks = false;
   for (const [idx, s] of deck.slides.entries()) {
     const fth = fillThemeOf(deck, fv);
-    const dark = fth ? fth.dark : isDark(s);
+    const dark = poster ? false : fth ? fth.dark : isDark(s);
     const projLight = !!(fth && !dark);   // projector look: white boxes, nothing dark to write over
     // cinematic reveal: for content slides create one PPTX slide per reveal step
     // (not in fill-in decks: every version must keep the same slide numbers)
@@ -10421,13 +10471,17 @@ async function exportPPTX(opts = {}){
     const bgHere = !!bgData && !(deck.bgFirstOnly && idx !== 0);
     sl.background = { color: fth && !dark ? 'FFFFFF' : C(dark ? pal.darkSolid : (deck.bgFirstOnly && !bgHere ? WARM_WHITE : pal.lightSolid)) };
     if (bgHere) addBackground(sl, idx, dark);
+    if (poster){
+      sl.background = { color: C(POSTER_PAPER) };
+      for (const q of (s.look && s.look.panels) || []) sl.addShape('rect', { x: I(q.x), y: I(q.y), w: I(q.w), h: I(q.h), fill: { color: C(q.paper ? POSTER_PAPER : pal.accent) }, line: { type: 'none' } });
+    }
     const txtShadow = bgHere && !photoToned(deck) ? txtShadowBg : undefined;
-    let ink = dark ? 'EDF3F9' : '17252F';
+    let ink = poster ? C(POSTER_INK) : dark ? 'EDF3F9' : '17252F';
     if (bgHere) ink = (photoToned(deck) ? dark : bgTextLight) ? 'F4F8FB' : '16222C';
     const acc = C(dark ? pal.accent : pal.accentInk);
     const accBar = C(pal.accent);
 
-    const rule = (x, y, w) => sl.addShape('rect', { x: I(x), y: I(y), w: I(w), h: I(5), fill: { color: accBar } });
+    const rule = (x, y, w) => poster ? null : sl.addShape('rect', { x: I(x), y: I(y), w: I(w), h: I(5), fill: { color: accBar } });
     // PPTX text boxes can't typeset $...$ / $$...$$ TeX, so flatten it to readable plain text
     const T = (text, o) => {
       const t = mathToPlainText(text);
@@ -10448,7 +10502,23 @@ async function exportPPTX(opts = {}){
     const pt = px => Math.max(8, Math.round(px * 0.62));   // slide px → PPT points
     const lateDraws = [];   // text that must sit above the pictures (a question over a carried-forward diagram)
 
-    if (s.type === 'title'){
+    // poster slides: each text at its own place, sized so it breaks into the lines it has on screen
+    const planned = poster && s.look && s.look.kind !== 'plain';
+    const pBox = (key, text, wt, o = {}) => {
+      const b = boxObj(key);
+      if (!text || b.hidden || b.x == null) return;
+      const ls = key === 'headline' ? PH_LS : 0, fs = b.fs || 28, n = posterLines(text, fs, b.w, wt, ls);
+      T(text, { x: I(b.x), y: I(b.y), w: I(b.w), h: I(n * fs * 1.2 + 8), fontSize: posterPt(text, fs, b.w, wt, ls), bold: wt >= 600, margin: 0, valign: 'top',
+        lineSpacingMultiple: key === 'headline' ? 0.86 : 0.98, align: boxAlign(key), ...colorOpts(b), ...o });
+    };
+    if (planned && s.type === 'title'){
+      pBox('headline', s.headline || deck.title, 800); pBox('callout', s.callout, 600);
+      pBox('presenter', deck.presenter, 700); if (deck.date) pBox('kicker', deck.date, 500);
+      const outs = titleOutcomes(s), ob = boxObj('outcomes');
+      if (outs.length && ob.x != null) T(outs.join('\n'), { x: I(ob.x), y: I(ob.y), w: I(ob.w), h: I(outs.length * ob.fs * 2), fontSize: ob.fs * 0.7, margin: 0, valign: 'top' });
+    }
+    else if (planned){ pBox('headline', s.headline, 800); pBox('callout', s.callout, 700); }
+    else if (s.type === 'title'){
       const G = titleGeom(s), up = G.up;
       T((deck.date || 'Lecture').toUpperCase(), { x: I(96), y: I(212 - up), w: I(1000), h: I(36), fontSize: 12 * TS, charSpacing: 4, color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), align: boxAlign('kicker') });
       rule(96, 268 - up, 64);
@@ -10760,8 +10830,8 @@ async function exportPPTX(opts = {}){
                 sl.addShape('rect', { x: I(pn.x), y: I(pn.y), w: I(pn.w), h: I(pn.h), fill: dark ? { color: 'FFFFFF', transparency: 92 } : { color: C(pal.darkSolid || '#101828') }, line: { type: 'none' } });
                 T(s.callout, { x: I(cx), y: I(pn.y + 12), w: I(cw), h: I(pn.h - 24), valign: 'middle', margin: 0, fontFace: SERIF, bold: true, fontSize: pt(cfs * 0.96), align: boxAlign('callout'), ...colorOpts(cb) });
               } else {
-              sl.addShape('rect', { x: I(cx), y: I(cy), w: I(cw), h: I(3), fill: { color: accBar } });
-              T(s.callout, { x: I(cx), y: I(cy + 17), w: I(cw), h: I(Math.max(40, cfs * 1.6)), valign: 'top', margin: 0, italic: !!cb.italic,
+              if (!poster) sl.addShape('rect', { x: I(cx), y: I(cy), w: I(cw), h: I(3), fill: { color: accBar } });
+              T(s.callout, { x: I(cx), y: I(cy + (poster ? 0 : 17)), w: I(cw), h: I(Math.max(40, cfs * 1.6)), valign: 'top', margin: 0, italic: !!cb.italic,
                 bold: cb.weight ? cb.weight >= 600 : true, fontSize: pt(cfs), align: boxAlign('callout'), ...colorOpts(cb) });
               }
             } else {
@@ -10814,6 +10884,11 @@ async function exportPPTX(opts = {}){
         sl.addImage({ data: await shapeToPNG(data, im, im.shape === 'pill' ? '#ffffff' : (dark ? pal.accent : pal.accentInk || pal.accent)), altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h) });
       } else if (im.edge && !im.cutout){
         sl.addImage({ data: await cropToBox(data, im.w, im.h, im.focus != null ? im.focus : 0.5), altText: alt, x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h) });
+      } else if (poster && !im.cutout && (im.oval || im.border)){
+        // the poster look: square corners, a flat white edge, no shadow (as on screen)
+        const b = im.borderW != null ? im.borderW : 5;
+        if (b) sl.addShape('rect', { x: I(im.x), y: I(im.y), w: I(im.w), h: I(im.h), fill: { color: C(im.borderColor || '#FFFFFF') }, line: { type: 'none' } });
+        sl.addImage({ data: await cropToBox(data, im.w - 2 * b, im.h - 2 * b, im.focus != null ? im.focus : 0.5), altText: alt, x: I(im.x + b), y: I(im.y + b), w: I(im.w - 2 * b), h: I(im.h - 2 * b) });
       } else if (im.oval && !im.cutout){
         // oval vignette: white ring behind, photo cropped to an ellipse inside it
         const b = im.borderW != null ? im.borderW : 5;
@@ -10911,8 +10986,9 @@ async function exportPPTX(opts = {}){
     }
     // the running anchor line beside the headline's accent rule
     if (s.anchor){
-      const ap = anchorPos(s);
-      T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(arrangeKind(s) === 'center' ? s.boxes.headline.w : 760), h: I(26), ...(arrangeKind(s) === 'center' ? { align: 'center' } : {}), fontSize: 10, bold: true, italic: true,
+      const own = planned && s.look.anchor, ap = own || anchorPos(s);
+      if (own) T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y), w: I(ap.w), h: I(posterLines(s.anchor, 17, ap.w, 600) * 21 + 4), fontSize: 11.5, bold: true, margin: 0, valign: 'top' });
+      else T(mathToPlainText(s.anchor), { x: I(ap.x), y: I(ap.y - 2), w: I(arrangeKind(s) === 'center' ? s.boxes.headline.w : 760), h: I(26), ...(arrangeKind(s) === 'center' ? { align: 'center' } : {}), fontSize: 10, bold: true, italic: true,
         color: C(dark ? pal.accent2 : (pal.accentInk || pal.accent)), valign: 'top', shadow: undefined, ...((s.blocks || []).length ? { margin: 0 } : {}) });
     }
 
@@ -10941,21 +11017,22 @@ async function exportPPTX(opts = {}){
       const c = blockColors(b.accent, pal, dark), ex = isExampleBlock(b);
       if (b.style === 'step' || (b.style === 'stat' && b.flowed)) c.acc = blockColors('ochre', pal, dark).acc;
       if (b.color) c.ink = b.color;
-      const bodyInk = b.color || blockBodyInk(dark, bgHere);
+      const bodyInk = b.color || (poster ? POSTER_INK : blockBodyInk(dark, bgHere));
       const runsOf = (text, o) => hasFill(text)
         ? fillRuns(mathToPlainText(text), fv, dark).map(r => ({ text: r.text, options: { ...o, ...(r.options || {}) } }))
         : [{ text: mathToPlainText(text), options: { ...o } }];
-      const hOpts = { fontFace: SERIF, fontSize: ptB(b.hfs, true), bold: b.style !== 'step' || !!b.body,
+      const pw = b.w - (b.style === 'step' ? blockStepCol(b) : 0), ttl = s.type === 'title' || (planned && s.look.kind === 'fine');
+      const hOpts = { fontFace: SERIF, fontSize: poster ? posterPt(b.headline, b.hfs, pw, ttl ? 500 : 700, -0.01) : ptB(b.hfs, true), bold: poster && ttl ? false : b.style !== 'step' || !!b.body,
         color: C(b.style === 'stat' && !BLOCK_NUM_RE.test(b.headline) ? (b.color || c.acc) : b.style === 'strike' ? c.muted : c.ink),
         ...(b.style === 'strike' ? { strike: 'sngStrike' } : {}) };
-      const bOpts = { fontFace: ex ? SERIF : SANS, fontSize: ptB(b.bfs, ex), bold: false, italic: ex, color: C(isBareStep(b) ? c.ink : bodyInk) };
+      const bOpts = { fontFace: ex ? SERIF : SANS, fontSize: poster ? posterPt(b.body, b.bfs, pw, 400) : ptB(b.bfs, ex), bold: false, italic: ex && !poster, color: C(isBareStep(b) ? c.ink : bodyInk) };
       const runs = [], sm = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline || '');
       const pad = sm && (sm[2] || isBareStep(b)) ? blockStepCol(b) : 0;
       if (ex){
         runs.push(...runsOf(b.headline.replace(/\s*:\s*$/, '') + ': ', bOpts));
       } else if (b.headline){
         if (sm){
-          const num = { text: String(+sm[1]), options: { ...hOpts, bold: false, fontSize: ptB(b.hfs * 1.35, true), color: C(c.acc) } };
+          const num = { text: String(+sm[1]), options: { ...hOpts, bold: !!poster, fontSize: ptB(b.hfs * 1.35, true), color: C(c.acc) } };
           if (pad){
             sl.addText([num], { x: I(b.x), y: I(b.y - b.hfs * 0.3), w: I(pad), h: I(b.hfs * 1.7), align: 'left', valign: 'top', margin: 0, shadow: undefined });
             if (sm[2]) runs.push(...runsOf(sm[2], hOpts));
@@ -10998,9 +11075,9 @@ async function exportPPTX(opts = {}){
     }
 
     // footer + attribution — pulled up clear of the frame border when present
-    const footY = deck.frame ? 672 : 688;
-    const edgeL = (edgePhoto(s) || {}).left || 0;
-    sl.addText(`${idx + 1} / ${deck.slides.length}`, { x: I(edgeL + 20), y: I(footY), w: I(80), h: I(24), fontSize: 8, color: dark ? '7E8FA0' : '8A98A6' });
+    const footY = deck.frame && !poster ? 672 : 688;
+    const edgeL = planned && s.look.foot ? s.look.foot - 26 : (edgePhoto(s) || {}).left || 0;
+    sl.addText(`${idx + 1} / ${deck.slides.length}`, { x: I(edgeL + 20), y: I(footY), w: I(80), h: I(24), fontSize: 8, color: poster ? C(POSTER_INK) : dark ? '7E8FA0' : '8A98A6' });
     const attrs = s.images.filter(im => im.attr && im.attr.author)
       .map(im => `${im.attr.author} / ${im.attr.sourceName} (${im.attr.license})`);
     if (attrs.length)
@@ -13327,7 +13404,7 @@ const arrangeKind = s => (s.arr && s.arr.kind) || 'original';
 const slideGeomSig = s => JSON.stringify([s.boxes && s.boxes.headline, s.boxes && s.boxes.callout,
   (s.blocks || []).map(b => pickGeom(b, GEOM_BLOCK)), (s.images || []).map(m => pickGeom(m, GEOM_IMG)), (s.texts || []).map(t => pickGeom(t, GEOM_TEXT))]);
 function canArrange(s){
-  if (!s || s.type !== 'content' || s.fromTakeaway || s.say || s.roots) return false;
+  if (!s || s.look || s.type !== 'content' || s.fromTakeaway || s.say || s.roots) return false;
   const bl = s.blocks || [], im = (s.images || [])[0];
   if (s.images.length !== 1 || im.draw || im.continued || im.callback || !im.src) return false;
   if ((s.arrows || []).length || (s.rings || []).length || (s.marks || []).length || (s.annotations || []).length) return false;
@@ -13773,6 +13850,7 @@ function chooseArrangements(deck, shots){
 }
 async function varyLayouts(){
   if (!guardDeck()) return;
+  if (state.deck.look){ toast('The poster look already varies the layouts. To change one slide, use Poster arrangement in the Layout tab', 6000); return; }
   const d = state.deck, btn = $('#btn-vary');
   btn.disabled = true;
   try {
@@ -13826,8 +13904,595 @@ async function chooseArrangement(kind){
   state.sel = null;
   refreshAll(); renderLayoutPanel();
 }
+/* ================= the poster look =================
+   A whole-lecture look: one bright colour, very large type, photos to the slide's edges. It is a
+   switch (deck.look) the teacher turns on; bundles import exactly as before. Turning it on writes new
+   positions into each slide and keeps the old ones (.lo on every picture, block and label, s.look.o for
+   the rest), so turning it off puts every slide back. Words, pictures, notes and clicks are not touched. */
+const POSTER_COLORS = {
+  sun:   { name: 'Yellow', c: '#f7ba2c' }, coral: { name: 'Coral', c: '#ff9d7e' }, sky:  { name: 'Sky blue', c: '#8fd0ee' },
+  leaf:  { name: 'Green',  c: '#a5d56f' }, rose:  { name: 'Pink',  c: '#f6adc6' }, mint: { name: 'Mint',     c: '#7fd9c0' },
+};
+const POSTER_INK = '#1a1c1b', POSTER_PAPER = '#fbfaf5', POSTER_FONT = "'LF Poster',ui-sans-serif,system-ui,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const POSTER_NAMES = { title: 'Title', side: 'Color panel left', sideR: 'Color panel right', tall: 'Tall photo right', tallL: 'Tall photo left', band: 'Figure left', bandR: 'Figure right',
+  panel: 'Points on color', panelR: 'Points on color, right', wide: 'Wide figure', split: 'Side by side', row: 'Photo row', stagger: 'Staggered', lead: 'Big first point', list: 'List', fine: 'Small print', big: 'Statement' };
+const posterPal = deck => { const c = (POSTER_COLORS[deck.lookColor] || POSTER_COLORS.sun).c;
+  return { accent: c, accent2: POSTER_INK, accentInk: POSTER_INK, darkSolid: POSTER_INK, lightSolid: POSTER_PAPER, darkBg: POSTER_INK, lightBg: POSTER_PAPER }; };
+/* slide styles for a deck, with the poster font built in when it is used (exports must stand on their own) */
+const posterFace = () => window.LF_POSTER_FONT ? `@font-face{font-family:'LF Poster';font-weight:200 800;src:url(${window.LF_POSTER_FONT}) format('woff2')}\n` : '';
+const slideCSS = poster => (poster ? posterFace() : '') + SLIDE_CSS;
+const posterFontReady = async () => { try { await Promise.all([800, 700, 400].map(w => document.fonts.load(`${w} 40px "LF Poster"`))); } catch (e) {} };
+
+/* measuring, in the poster font */
+let _pCtx = null;
+function posterW(t, fs, wt, ls, font){
+  _pCtx = _pCtx || document.createElement('canvas').getContext('2d');
+  _pCtx.font = `${wt} ${fs}px ${font || POSTER_FONT}`;
+  return _pCtx.measureText(t).width + ls * fs * t.length;
+}
+function posterLines(text, fs, w, wt, ls = 0, font){
+  if (!text) return 0;
+  const words = mathToPlainText(stripFill(text)).split(/\s+/).filter(Boolean);
+  // words to write in are printed wider, with room around them
+  const wide = new Set();
+  if (hasFill(text)) for (const m of text.matchAll(FILL_RE)) for (const q of mathToPlainText(m[1]).split(/\s+/)) wide.add(q.replace(/[^\p{L}\p{N}]/gu, ''));
+  const more = q => wide.size && wide.has(q.replace(/[^\p{L}\p{N}]/gu, '')) ? q.length * 0.2 * fs + fs * 0.9 : 0;
+  let n = 1, cur = '', add = 0;
+  for (const word of words){
+    const next = cur ? cur + ' ' + word : word, m = more(word);
+    if (cur && posterW(next, fs, wt, ls, font) + add + m + 2 > w){ n++; cur = word; add = m; } else { cur = next; add += m; }
+  }
+  return n;
+}
+const longestWord = (t, fs, wt, ls) => Math.max(0, ...mathToPlainText(stripFill(t || '')).split(/\s+/).map(w => posterW(w, fs, wt, ls)));
+const PH_WT = 800, PH_LS = -0.03, PH_LH = 0.98;
+/* the largest title that fits: { fs, h } */
+function posterHead(text, w, max, min, lines, maxH = 1e9){
+  for (let fs = max; fs >= min; fs -= 2){
+    if (longestWord(text, fs, PH_WT, PH_LS) > w) continue;
+    const n = posterLines(text, fs, w, PH_WT, PH_LS);
+    if (n <= lines && n * fs * PH_LH <= maxH) return { fs, h: Math.ceil(n * fs * PH_LH + fs * 0.06), n };
+  }
+  return null;
+}
+/* "3. What …": the number hangs to the left of the lines */
+const posterNum = (t, fs) => { const m = /^\s*\d{1,2}[.)]\s+(?=\S)/.exec(t || ''); return m && { t: m[0], w: posterW(m[0].trim() + ' ', fs, 700, -0.01) }; };
+/* one text block at scale f (1 = 36px heading, 27px body) in width W */
+function posterBlock(b, W, f, k = 1){
+  const ex = isExampleBlock(b), step = b.style === 'step' && BLOCK_STEP_RE.exec(b.headline || '');
+  const hfs = Math.round((ex ? 26 : b.style === 'stat' ? 42 : 36) * f * k), bfs = Math.round((ex ? 26 : 27) * f);
+  if (ex) return { hfs: bfs, bfs, h: Math.ceil(posterLines(b.headline.replace(/\s*:?\s*$/, ': ') + b.body, bfs, W, 500) * bfs * 1.28) };
+  if (step){
+    const col = Math.round(hfs * 1.55), t = step[2] || '';
+    const h = t ? posterLines(t, hfs, W - col, b.body ? 700 : 400) * hfs * 1.2 : hfs * 1.35;
+    return { hfs, bfs, h: Math.ceil(t ? h + (b.body ? posterLines(b.body, bfs, W - col, 400) * bfs * 1.28 + 5 : 0) : Math.max(h, posterLines(b.body, bfs, W - col, 400) * bfs * 1.28)) };
+  }
+  if (longestWord(b.headline, hfs, 700, -0.01) > W) return { hfs, bfs, h: 1e6 };
+  const num = posterNum(b.headline, hfs);
+  if (num) return { hfs, bfs, h: Math.ceil(posterLines(b.headline.slice(num.t.length), hfs, W - num.w, 700, -0.01) * hfs * 1.1 + (b.body ? posterLines(b.body, bfs, W, 400) * bfs * 1.28 + 5 : 0)) };
+  return { hfs, bfs, h: Math.ceil((b.headline ? posterLines(b.headline, b.style === 'stat' ? hfs * 1.12 : hfs, W, 700, -0.01) * hfs * 1.1 + (b.style === 'stat' ? hfs * 0.45 : 0) : 0)
+    + (b.body ? posterLines(b.body, bfs, W, 400) * bfs * 1.28 + 5 : 0)) };
+}
+/* is a picture a figure (a chart, a map, a labelled drawing, several photos on one sheet)? Figures are never
+   cropped. One flat colour covers a good share of a figure and almost none of a photo. */
+const _figs = new Map();
+/* a printed label on a photo: a small, solid white (or black) strip, wider than tall, with straight edges */
+function photoLabels(d, W, H){
+  const kind = q => d[q] > 200 && d[q + 1] > 200 && d[q + 2] > 200 ? 1 : 0, seen = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++){
+    if (seen[i] || !kind(i * 4)) continue;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0, n = 0; const st = [i]; seen[i] = 1;
+    while (st.length){
+      const k = st.pop(), x = k % W, y = (k / W) | 0; n++;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const m of [x > 0 ? k - 1 : -1, x < W - 1 ? k + 1 : -1, k - W, k + W]) if (m >= 0 && m < W * H && !seen[m] && kind(m * 4)){ seen[m] = 1; st.push(m); }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w < 32 || w > 210 || h < 9 || h > 44 || w < h * 1.8 || n < w * h * 0.38) continue;
+    // straight edges: nearly every column is white at the top and bottom, and not white just outside
+    let edge = 0, out = 0, N = 0;
+    const any = (x, ys) => ys.some(y => y >= 0 && y < H && kind((y * W + x) * 4));
+    for (let x = x0 + 2; x < x1 - 1; x++){ N += 2; edge += any(x, [y0, y0 + 1, y0 + 2]) + any(x, [y1, y1 - 1, y1 - 2]); out += !any(x, [y0 - 3]) + !any(x, [y1 + 3]); }
+    if (edge > N * 0.9 && out > N * 0.85) return true;
+  }
+  return false;
+}
+async function isFigure(im){
+  if (im.cutout || im.graphic) return true;
+  const key = im.src.length + im.src.slice(-60);
+  if (_figs.has(key)) return _figs.get(key);
+  let r = true;                                           // can't tell: keep it whole
+  try {
+    const img = await loadForPixels(im.src), W = 240, H = Math.max(20, Math.round(240 * img.naturalHeight / img.naturalWidth));
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(img, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, n = new Map();
+    for (let q = 0; q < d.length; q += 4){ const k = (d[q] >> 2) << 12 | (d[q + 1] >> 2) << 6 | d[q + 2] >> 2; n.set(k, (n.get(k) || 0) + 1); }
+    const top = [...n.values()].sort((a, b) => b - a);
+    r = top[0] > 0.085 * W * H || top[0] + (top[1] || 0) + (top[2] || 0) > 0.24 * W * H;
+    if (!r){                                             // look closer for printed labels
+      const W2 = 480, H2 = Math.max(20, Math.round(480 * img.naturalHeight / img.naturalWidth));
+      cv.width = W2; cv.height = H2; x.drawImage(img, 0, 0, W2, H2);
+      r = photoLabels(x.getImageData(0, 0, W2, H2).data, W2, H2) && 'labels';
+    }
+  } catch (e) { return true; }
+  _figs.set(key, r);
+  return r;
+}
+/* what the planner needs to know about a slide's pictures */
+async function posterPics(s){
+  return Promise.all((s.images || []).map(async im => {
+    const fig = !im.src || await isFigure(im), shot = im.src ? await photoShot(im) : null;
+    return { im, fig: !!fig, lab: fig === 'labels', shot, aspect: shot ? shot.aspect : im.w / im.h };
+  }));
+}
+/* slides the poster look can lay out afresh; anything with pointers, rings, arrows or labels keeps its own places */
+function posterCanPlan(s){
+  if (arrangeKind(s) === 'pictures' || s.say || s.roots) return false;
+  const bl = s.blocks || [], ims = s.images || [];
+  if (['arrows', 'rings', 'marks'].some(k => (s[k] || []).length)) return false;
+  if (ims.some(im => im.draw || im.continued || im.callback || !im.src) || ims.length > 4) return false;
+  if (s.type === 'title') return ims.length <= 1 && !(s.texts || []).length;
+  if (!(s.type === 'content' || (s.type === 'takeaway' && bl.length)) || (s.annotations || []).length) return false;
+  if (bl.some(b => b.pointer || b.style === 'strike')) return false;
+  if ((s.texts || []).length && ims.length !== 1) return false;
+  if (!bl.length && !ims.length) return !!s.callout || !!s.headline;
+  return ims.length < 2 || !bl.length || bl.length === ims.length;
+}
+const P_BOT = 674;                                        // the slide number sits below this line
+/* where everything goes for one kind of poster slide, or null if the words would not fit at a readable size */
+function posterPlan(s, kind, pics, d){
+  const bl = [...(s.blocks || [])].sort((a, b) => Math.abs(a.y - b.y) > 12 ? a.y - b.y : a.x - b.x);
+  const num = b => { const m = /^\s*(\d{1,3})[.)]?(\s|$)/.exec(b.headline || ''); return m ? +m[1] : NaN; };
+  if (bl.length > 1 && bl.every(b => num(b) >= 0)) bl.sort((a, b) => num(a) - num(b));      // numbered points read in order
+  const facts = bl.filter(b => !isExampleBlock(b)), exs = bl.filter(isExampleBlock), head = s.headline || '', call = s.callout || '';
+  const out = { kind, panels: [], blocks: new Map(), imgs: [], crop: 0 };
+  const panel = (x, y, w, h) => out.panels.push({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+  const callAt = (x, y, w, fs) => { out.callout = { x: Math.round(x), y: Math.round(y), w: Math.round(w), fs }; };
+  const callH = (w, fs) => call ? Math.ceil(posterLines(call, fs, w, 700, -0.01) * fs * 1.16) : 0;
+  /* the title (and the running line above it); returns where it ends, or null */
+  const headAt = (x, y, w, max, min, lines, maxH) => {
+    if (s.anchor){ const h = posterLines(s.anchor, 17, w, 600) * 21; out.anchor = { x, y, w }; y += h + 8; }
+    if (!head){ out.head = { x, y, w, fs: min }; return y; }
+    const r = posterHead(head, w, max, min, lines, maxH);
+    if (!r) return null;
+    out.tight = Math.max(0, 62 - r.fs) / 9;               // a cramped title counts against a layout
+    out.head = { x, y, w, fs: r.fs };
+    return y + r.h;
+  };
+  const put = (b, x, y, w, g) => out.blocks.set(b, { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: g.h, hfs: g.hfs, bfs: g.bfs, align: 'left' });
+  const relax = pics.relax || 1;                           // only when nothing fits at a comfortable size
+  const step = (fn, hi = 1.12, lo = 0.88) => { for (let f = hi; f >= lo * relax - 0.001; f -= 0.02) if (fn(f)) return true; return false; };
+  /* blocks in a grid, examples across the full width below; returns the height */
+  const gridAt = (x, y, W, cols, f, gapY, real, gapX = 32) => {
+    const w = (W - gapX * (cols - 1)) / cols; let Y = y;
+    for (let r = 0; r * cols < facts.length; r++){
+      const row = facts.slice(r * cols, r * cols + cols), g = row.map(b => posterBlock(b, w, f));
+      if (real) row.forEach((b, c) => put(b, x + c * (w + gapX), Y, w, g[c]));
+      Y += Math.max(...g.map(o => o.h)) + gapY;
+    }
+    for (const b of exs){ const g = posterBlock(b, W, f); if (real) put(b, x, Y, W, g); Y += g.h + gapY; }
+    return Y - gapY - y;
+  };
+  /* a column, spread down the room it has */
+  const colAt = (x, top, w, bot, real = true, hi, lo) => step(f => {
+    const g = bl.map(b => posterBlock(b, w, f)), sum = g.reduce((t, o) => t + o.h, 0), gap = bl.length > 1 ? Math.min(40, (bot - top - sum) / (bl.length - 1)) : 0;
+    if (top + sum > bot || (bl.length > 1 && gap < (f > 0.86 ? 19 : 13))) return false;
+    let y = top;
+    if (real) bl.forEach((b, i) => { put(b, x, y, w, g[i]); y += g[i].h + gap; });
+    return true;
+  }, hi, lo);
+  const cover = (p, x, y, w, h) => { const c = bestCrop(p.shot, w, h);
+    if (p.aspect < w / h) c.focus = +(c.focus * 0.6).toFixed(2);      // cropping top and bottom: heads are near the top
+    out.imgs.push({ im: p.im, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), focus: c.focus, edge: true }); const area = Math.min(w / h / p.aspect, p.aspect / (w / h)); if (area < 0.58) out.bad = true; out.crop += Math.max(0, 0.86 - c.kept) * 6 + Math.max(0, 0.72 - area) * 9; };
+  const whole = (p, x, y, w, h) => { const g = fitRect(p.aspect * 1000, 1000, { x, y, w, h }); out.imgs.push({ im: p.im, ...g });
+    const was = Math.max(1, Math.min(p.im.w * p.im.h, p.im.w * p.im.w / p.aspect)); if (pics.length === 1 && s.type !== 'title' && g.w * g.h < was * 0.6) out.bad = true; };
+  const p0 = pics[0], n = pics.length;
+
+  if (kind === 'title'){
+    const r = posterHead(head, 1184, 216, 60, 2, 290); if (!r) return null;
+    const subH = callH(1130, 34), hb = 30 + r.h, band = hb + (call ? subH + 14 : 0);
+    out.head = { x: 48, y: 30, w: 1184, fs: r.fs };
+    if (call) callAt(52, hb + 6, 1130, 34);
+    const outs = titleOutcomes(s), col = p0 ? 520 : 1130;
+    const py = Math.max(band + 24, 262);
+    panel(0, 0, 1280, p0 ? py + 68 : Math.max(band + 40, 360));
+    if (p0){ if (p0.fig){ panel(620, py, 660, 720 - py); out.panels[1].paper = true; whole(p0, 640, py + 16, 620, 720 - py - 32); } else cover(p0, 620, py, 660, 720 - py); }
+    let y = out.panels[0].h + (r.n > 1 ? 28 : 40);
+    out.presenter = { x: 52, y: Math.round(y), w: col, fs: 32 };
+    y += 46;
+    out.kicker = { x: 52, y: Math.round(y), w: col, fs: 24 };
+    if (d && d.date) y += 36;
+    out.titleRows = f => { let Y = y; const rows = []; bl.forEach((b, i) => { const fs = Math.round((i ? 24 : 28) * f), bf = Math.round(22 * f); if (i === 1) Y += 18;
+      const h = Math.ceil(posterLines(b.headline, fs, col, 500) * fs * 1.24 + (b.body ? posterLines(b.body, bf, col, 400) * bf * 1.28 + 5 : 0)); rows.push([b, { x: 52, y: Math.round(Y), w: col, h, hfs: fs, bfs: bf, align: 'left' }]); Y += h + 12; }); return { rows, end: Y }; };
+    for (let f = 1; f >= 0.7; f -= 0.03){ const t = out.titleRows(f); if (t.end <= 690){ t.rows.forEach(([b, g]) => out.blocks.set(b, g)); y = t.end; break; } if (f < 0.73) return null; }
+    delete out.titleRows;
+    if (outs.length){ out.outcomes = { x: 52, y: Math.round(y + 14), w: col, fs: outs.length > 3 ? 19 : 22 }; }
+    return out;
+  }
+  if (kind === 'side' || kind === 'sideR'){
+    // a colour panel with the title, a wide photo beside it, the points in columns below the photo
+    if (n !== 1 || p0.fig || !bl.length) return null;
+    const R = kind === 'sideR', px = R ? 850 : 0, ix = R ? 0 : 430;
+    panel(px, 0, 430, 720);
+    const hb = headAt(px + 44, 44, 350, 104, 50, 5, 440); if (hb == null) return null;
+    if (call){ let ok = 0; for (let fs = 32; fs >= 24 && !ok; fs -= 2){ const h = callH(346, fs); if (hb + 40 + h <= P_BOT - 6){ callAt(px + 44, P_BOT - 6 - h, 346, fs); ok = 1; } } if (!ok) return null; }
+    const k = facts.length, colsList = k === 1 ? [1] : k === 2 ? [2] : k === 3 ? [3, 2] : k === 4 ? [2] : [3, 2];
+    for (const minPh of [360, 300]) for (const cols of colsList){
+      if (step(f => { const h = gridAt(ix + 44, 0, 762, cols, f, 20, false); const ph = Math.min(P_BOT - h - 30, 850 / p0.aspect * 1.02); if (ph < minPh) return false;
+        const slack = P_BOT - h - ph; cover(p0, ix, 0, 850, ph); gridAt(ix + 44, ph + Math.min(48, slack / 2 + 4), 762, cols, f, 20, true); return true; }, 1.12, minPh === 360 ? 0.94 : 0.88)) return out;
+    }
+    return null;
+  }
+  if (kind === 'tall' || kind === 'tallL'){
+    // a photo the full height of the slide, the title on colour beside it, the points underneath
+    if (n !== 1 || p0.fig || !bl.length) return null;
+    const pw = Math.round(Math.max(480, Math.min(640, 720 * p0.aspect))), L = kind === 'tallL', x0 = L ? pw : 0, w = 1280 - pw, cfs = 29, ch = callH(w - 96, cfs);
+    for (const lo of [0.98, 0.88]) for (const max of [104, 88, 74, 62]){
+      const hb = headAt(x0 + 48, 40, w - 88, max, 48, 3, 310);
+      if (hb == null || !colAt(x0 + 48, hb + 32 + 34, w - 96, call ? P_BOT - ch - 26 : P_BOT, true, 1.12, lo)) continue;
+      panel(x0, 0, w, hb + 32);
+      if (call) callAt(x0 + 48, P_BOT - ch, w - 96, cfs);
+      cover(p0, L ? 0 : w, 0, pw, 720);
+      if (L) out.foot = pw + 26;
+      return out;
+    }
+    return null;
+  }
+  if (kind === 'band' || kind === 'bandR'){
+    // the title across a band of colour, a figure below it with the points beside it
+    if (n !== 1 || !p0.fig || !bl.length || p0.aspect > 2.6) return null;
+    const hb = headAt(48, 26, 1184, 112, 56, 1) ?? headAt(48, 26, 1184, 76, 48, 2); if (hb == null) return null;
+    panel(0, 0, 1280, hb + 22);
+    const cfs = 29, ch = callH(1184, cfs), top = hb + 22, bot = call ? P_BOT - ch - 18 : P_BOT + 14;
+    const fw = Math.round(Math.max(430, Math.min(760, (bot - top - 40) * p0.aspect))), tw = Math.min(520, 1280 - 48 - fw - 56 - 48), R = kind === 'bandR';
+    if (!colAt(R ? 48 : 48 + fw + 56, top + 36, tw, call ? bot - 8 : P_BOT)) return null;
+    whole(p0, R ? 1232 - fw : 48, top + 20, fw, bot - top - 40);
+    if (call) callAt(48, P_BOT - ch, 1184, cfs);
+    return out;
+  }
+  if (kind === 'panel' || kind === 'panelR'){
+    // title and points together on a colour panel; the figure whole, or the photo full height, beside them
+    if (n !== 1 || !bl.length) return null;
+    const R = kind === 'panelR', cfs = 29;
+    for (const lo of [0.98, 0.88]) for (const w of p0.fig && p0.aspect < 1.1 ? [560] : p0.fig ? [470, 520] : [470, 520, 570]) for (const max of [96, 84, 72, 62, 54]){
+      const px = R ? 1280 - w : 0, fx = R ? 0 : w, hb = headAt(px + 44, 40, w - 80, max, 48, 3, 290);
+      if (hb == null) continue;
+      const inCall = call && !p0.fig ? callH(w - 84, cfs) : 0;
+      if (!colAt(px + 44, hb + 34, w - 84, P_BOT - (inCall ? inCall + 28 : 0), true, 1.04, lo)) continue;
+      panel(px, 0, w, 720);
+      if (!p0.fig){ cover(p0, fx, 0, 1280 - w, 720); if (inCall) callAt(px + 44, P_BOT - inCall, w - 84, cfs); if (R) out.foot = 26; return out; }
+      const ch = callH(1280 - w - 88, cfs);
+      whole(p0, fx + 32, 28, 1280 - w - 64, (call ? P_BOT - ch - 16 : 696) - 28);
+      if (call) callAt(fx + 44, P_BOT - ch, 1280 - w - 88, cfs);
+      return out;
+    }
+    return null;
+  }
+  if (kind === 'wide'){
+    // a wide figure across the slide, with any points in a row beneath it
+    if (n !== 1 || (!p0.fig && bl.length)) return null;
+    const hb = headAt(48, 24, 1184, 104, 52, 1) ?? headAt(48, 24, 1184, 72, 46, 2); if (hb == null) return null;
+    panel(0, 0, 1280, hb + 20);
+    const cfs = 29, ch = callH(1184, cfs), top = hb + 20, end = call ? P_BOT - ch - 18 : P_BOT + (bl.length ? 0 : 20);
+    if (!bl.length) whole(p0, 48, top + 22, 1184, end - top - 22);
+    else {
+      const cols = Math.min(facts.length || 1, 4), need = 1184 / p0.aspect;
+      if (facts.length > 4 || !step(f => { out.imgs = []; out.bad = false; const h = gridAt(48, 0, 1184, cols, f, 14, false, 40), room = end - h - 24 - top - 18; if (room < Math.min(need, 290 * relax * relax)) return false;
+        const fh = Math.min(room, need); whole(p0, 48, top + 18, 1184, fh); gridAt(48, top + 18 + fh + Math.min(40, 24 + (room - fh) / 2), 1184, cols, f, 14, true, 40); return true; }, 1.12, 0.84)) return null;
+    }
+    if (call) callAt(48, P_BOT - ch, 1184, cfs);
+    return out;
+  }
+  if (kind === 'split' || kind === 'row'){
+    // photos edge to edge, each with its words right below it
+    if (n < 2 || (kind === 'split') !== (n === 2)) return null;
+    const ord = pics.slice().sort((a, b) => a.im.x - b.im.x), caps = bl.slice().sort((a, b) => a.x - b.x);
+    const hb = headAt(48, 26, 1184, 104, 52, 1) ?? headAt(48, 26, 1184, 72, 46, 2); if (hb == null) return null;
+    const minW = n === 2 ? 470 : n === 3 ? 270 : 240, top = hb + 20, cfs = 28, ch = callH(1184, cfs);
+    /* widths for a given height: a figure or a wide photo gets exactly its own shape, the others share the rest */
+    const widths = ph => { const own = ord.map(p => p.lab || (p.aspect > 1.65 && !p.fig) ? ph * p.aspect : 0), as = ord.map(p => Math.max(0.55, Math.min(2.2, p.aspect)));
+      const share = idx => { const free = 1280 - own.reduce((a, b) => a + b, 0), sum = idx.reduce((t, i) => t + as[i], 0); return ord.map((p, i) => own[i] || free * as[i] / sum); };
+      const idx = ord.map((p, i) => i).filter(i => !own[i]); let ws = idx.length ? share(idx) : own.map(w => w * 1280 / own.reduce((a, b) => a + b, 0));
+      const low = idx.filter(i => ws[i] < minW), rest = idx.filter(i => ws[i] >= minW);
+      if (low.length && rest.length){ low.forEach(i => { own[i] = minW; }); ws = share(rest); }
+      return Math.min(...ws) >= 200 ? ws : null; };
+    const lay = f => { let ws, gs, cap, ph = 400, natural;
+      for (let i = 0; i < 4; i++){
+        ws = widths(ph); if (!ws) return false;
+        gs = caps.map((b, i) => posterBlock(b, ws[i] - (i ? 44 : 68), f, n === 2 ? 1.25 : 1)); cap = gs.length ? Math.max(...gs.map(g => g.h)) : 0;
+        natural = Math.max(...ord.map((p, i) => ws[i] / p.aspect));
+        ph = Math.min(natural, 470, P_BOT - (cap ? cap + 24 : 0) - (call ? ch + 22 : 0) - top);
+      }
+      if (ph < Math.min(natural, 330)) return false;
+      if (ord.some((p, i) => (p.lab || (!p.fig && p.aspect > 1.65)) && Math.abs(ws[i] / ph / p.aspect - 1) > 0.03)) return false;
+      let x = 0; const capY = top + ph + 24;
+      ord.forEach((p, i) => { if (p.lab) whole(p, x, top, ws[i], ph); else if (p.fig){ panel(x, top, ws[i], ph); out.panels[out.panels.length - 1].paper = true; whole(p, x + 14, top + 12, ws[i] - 28, ph - 24); } else cover(p, x, top, ws[i], ph);
+        if (caps[i]) put(caps[i], x + (i ? 22 : 48), capY, ws[i] - (i ? 44 : 68), gs[i]); x += ws[i]; });
+      if (n === 2) out.panels.unshift({ x: 0, y: 0, w: Math.round(ws[0]), h: 720 }); else out.panels.unshift({ x: 0, y: Math.round(top + ph) - 1, w: 1280, h: 721 - Math.round(top + ph) });
+      if (call) callAt(48, P_BOT - ch, 1184, cfs);
+      return true; };
+    if (!step(lay, 1.1, 0.84)) return null;
+    return out;
+  }
+  if (kind === 'stagger'){
+    // on solid colour, tall photos hung alternately from the top and the bottom
+    if (n < 3 || n > 4 || bl.length !== n || call || pics.some(p => p.fig)) return null;
+    const ord = pics.slice().sort((a, b) => a.im.x - b.im.x), caps = bl.slice().sort((a, b) => a.x - b.x), x0 = n === 4 ? 322 : 336, W = (1280 - x0 - 16 * n) / n;
+    panel(0, 0, 1280, 720);
+    if (headAt(44, 44, x0 - 66, 92, 44, 6, 560) == null) return null;
+    return step(f => { const gs = caps.map(b => posterBlock(b, W - 4, f)), cap = Math.max(...gs.map(g => g.h)); if (cap > 210) return false;
+      const ph = Math.min(470, 720 - cap - 70);
+      ord.forEach((p, i) => { const x = x0 + i * (W + 16), up = i % 2 === 0; cover(p, x, up ? 0 : 720 - ph, W, ph); put(caps[i], x, up ? ph + 22 : 720 - ph - 24 - gs[i].h, W - 4, gs[i]); });
+      return true; }, 1, 0.84) ? out : null;
+  }
+  if (kind === 'lead'){
+    // the first point large across a band of colour, the others in columns under it
+    if (n || bl.length < 3 || bl.length > 5 || bl.some(b => !b.body || !b.headline || b.style === 'step') || exs.length) return null;
+    const hb = headAt(48, 28, 1184, 110, 56, 1) ?? headAt(48, 28, 1184, 80, 48, 2); if (hb == null) return null;
+    const cfs = 29, ch = callH(1184, cfs), end = call ? P_BOT - ch - 24 : P_BOT, first = bl[0], rest = bl.slice(1);
+    for (let bf = 46; bf >= 32; bf -= 2){
+      const hf = Math.round(bf * 0.9), h1 = Math.ceil(posterLines(first.headline, hf, 1184, 700, -0.01) * hf * 1.1 + 5 + posterLines(first.body, bf, 1184, 400) * bf * 1.28), top = hb + 26, py = top + h1 + 52;
+      const w = (1184 - 40 * (rest.length - 1)) / rest.length;
+      for (let f = 1.3; f >= 0.88; f -= 0.03){
+        const g = rest.map(b => posterBlock(b, w, f)), h = Math.max(...g.map(o => o.h));
+        if (py + 44 + h > end) continue;
+        panel(0, top, 1280, py - top); put(first, 48, top + 26, 1184, { h: h1, hfs: hf, bfs: bf });
+        rest.forEach((b, i) => put(b, 48 + i * (w + 40), py + 44, w, g[i]));
+        if (call) callAt(48, P_BOT - ch, 1184, cfs);
+        return out;
+      }
+    }
+    return null;
+  }
+  if (kind === 'list'){
+    // the title on a colour panel, everything else in one clean column
+    if (n || !bl.length) return null;
+    panel(0, 0, 430, 720);
+    const hb = headAt(44, 44, 350, 104, 46, 5, 440); if (hb == null) return null;
+    if (call){ let ok = 0; for (let fs = 32; fs >= 24 && !ok; fs -= 2){ const h = callH(346, fs); if (hb + 40 + h <= P_BOT - 6){ callAt(44, P_BOT - 6 - h, 346, fs); ok = 1; } } if (!ok) return null; }
+    return colAt(484, 52, 744, P_BOT - 4, true, 1.2, 0.88) ? out : null;
+  }
+  if (kind === 'fine'){
+    // picture credits and other small print: two even columns
+    if (n || bl.length < 2 || call) return null;
+    const hb = headAt(48, 24, 1184, 76, 44, 1); if (hb == null) return null;
+    panel(0, 0, 1280, hb + 18);
+    const ord = [...bl].sort((a, b) => Math.abs(a.x - b.x) > 40 ? a.x - b.x : a.y - b.y), half = Math.ceil(ord.length / 2);
+    for (let fs = 19; fs >= 11; fs--){
+      const g = ord.map(b => Math.ceil(posterLines(b.headline, fs, 570, 500) * fs * 1.26 + (b.body ? posterLines(b.body, fs, 570, 400) * fs * 1.28 + 5 : 0)));
+      const cols = [g.slice(0, half), g.slice(half)], top = hb + 42, room = P_BOT - top, sums = cols.map(c => c.reduce((a, v) => a + v, 0) + 9 * (c.length - 1));
+      if (Math.max(...sums) > room) continue;
+      const gap = Math.min(22, 9 + (room - Math.max(...sums)) / half);
+      cols.forEach((c, k) => { let y = top; c.forEach((h, i) => { put(ord[k * half + i], 48 + k * 614, y, 570, { h, hfs: fs, bfs: fs }); y += h + gap; }); });
+      return out;
+    }
+    return null;
+  }
+  if (kind === 'big'){
+    // only a title (and perhaps a closing line): fill the slide with it
+    if (n || bl.length || !head) return null;
+    panel(0, 0, 1280, 720);
+    const r = posterHead(head, 1130, 170, 60, 4, 470), ch = callH(1130, 40); if (!r) return null;
+    const y = Math.round((700 - r.h - (call ? ch + 26 : 0)) / 2);
+    if (headAt(56, y, 1130, 170, 60, 4, 470) == null) return null;
+    if (call) callAt(60, out.head.y + r.h + 26, 1130, 40);
+    return out;
+  }
+  return null;
+}
+const POSTER_KINDS = ['side', 'tall', 'sideR', 'tallL', 'band', 'panel', 'bandR', 'panelR', 'wide', 'split', 'row', 'stagger', 'lead', 'list', 'fine', 'big'];
+/* every kind that works for a slide, cheapest first */
+function posterOptions(s, pics, d){
+  if (!posterCanPlan(s)) return [];
+  if (s.type === 'title'){ const p = posterPlan(s, 'title', pics, d); return p ? [{ kind: 'title', cost: 0, plan: p }] : []; }
+  if (!pics.relax){ const o = posterOptions(s, Object.assign([...pics], { relax: 1 }), d); return o.length ? o : posterOptions(s, Object.assign([...pics], { relax: 0.86 }), d); }
+  const small = (s.blocks || []).length > 5 && s.blocks.every(b => b.hfs <= 16), w0 = pics[0] && pics[0].aspect, bare = (s.blocks || []).every(b => !b.body || !b.headline);
+  const base = { side: 0, sideR: 0.6, tall: 0.3, tallL: 0.7, band: 0, bandR: 0.8, panel: 0.1, panelR: 0.6, wide: w0 > 1.8 ? -3 : (s.blocks || []).length ? 3 : 0, split: 0, row: 0, stagger: 0.4, lead: bare ? 5 : -1, list: 0, fine: small ? -9 : 9, big: 0 };
+  return POSTER_KINDS.map(kind => { const plan = posterPlan(s, kind, pics, d); return plan && !plan.bad && { kind, plan, cost: base[kind] + plan.crop + (plan.tight || 0) }; }).filter(Boolean).sort((a, b) => a.cost - b.cost);
+}
+const POSTER_KEEP_IMG = ['x', 'y', 'w', 'h', 'edge', 'focus', 'shape', 'oval', 'whole', 'o0'], POSTER_KEEP_TEXT = ['x', 'y', 'w', 'fs', 'bg', 'color', 'align', 'o0'], POSTER_KEEP_BLOCK = ['x', 'y', 'w', 'h', 'hfs', 'bfs', 'align', 'o0'];
+function posterOff(s){
+  const L = s.look;
+  if (!L) return;
+  s.boxes = L.o.boxes ? JSON.parse(JSON.stringify(L.o.boxes)) : undefined;
+  if (!L.o.boxes) delete s.boxes;
+  if (L.o.theme == null) s.theme = null; else s.theme = L.o.theme;
+  if (L.o.noTheme) delete s.theme;
+  (s.blocks || []).forEach(b => { if (b.lo){ putGeom(b, b.lo, POSTER_KEEP_BLOCK); delete b.lo; } });
+  (s.texts || []).forEach(t => { if (t.lo){ putGeom(t, t.lo, POSTER_KEEP_TEXT); delete t.lo; } });
+  s.images.forEach((im, i) => {
+    if (im.lo){ putGeom(im, im.lo, POSTER_KEEP_IMG); delete im.lo; }
+    else if (L.kind !== 'plain' && L.o.imgs[i]){ delete im.edge; delete im.focus; delete im.whole; Object.assign(im, fitRect(im.w, im.h, L.o.imgs[i])); }   // swapped in since
+  });
+  if (L.o.arr) s.arr = L.o.arr;
+  delete s.look;
+}
+/* set one slide in the poster look. choose(options) picks the kind; with nothing to pick from, the slide keeps its own places */
+function posterOn(s, pics, d, choose){
+  const o = { boxes: s.boxes ? JSON.parse(JSON.stringify(s.boxes)) : null, theme: s.theme, noTheme: !('theme' in s), imgs: s.images.map(m => pickGeom(m, GEOM_IMG)) };
+  for (const b of s.blocks || []) b.lo = pickGeom(b, POSTER_KEEP_BLOCK);
+  for (const t of s.texts || []) t.lo = pickGeom(t, POSTER_KEEP_TEXT);
+  for (const im of s.images) im.lo = pickGeom(im, POSTER_KEEP_IMG);
+  const arr = s.arr && s.arr.kind !== 'pictures' ? s.arr : null;
+  if (arr) restoreArrangement(s);                          // plan from the bundle's own places
+  const opts = posterOptions(s, pics, d), pick = opts.length ? choose(opts) : null;
+  s.theme = 'light';
+  s.look = { kind: 'plain', panels: [], o };
+  if (!pick){
+    if (arr){                                              // back to how it was arranged
+      s.arr = arr; if (o.boxes) s.boxes = JSON.parse(JSON.stringify(o.boxes));
+      for (const b of s.blocks || []) putGeom(b, b.lo, POSTER_KEEP_BLOCK);
+      for (const t of s.texts || []) putGeom(t, t.lo, POSTER_KEEP_TEXT);
+      for (const im of s.images) putGeom(im, im.lo, POSTER_KEEP_IMG);
+    }
+    posterPlainBand(s, d); return null;
+  }
+  if (arr) o.arr = arr;
+  const p = pick.plan, boxes = s.boxes = s.boxes || {};
+  Object.assign(s.look, { kind: pick.kind, panels: p.panels }, p.foot ? { foot: p.foot } : {}, p.anchor ? { anchor: p.anchor } : {});
+  const box = (k, g) => { const was = boxes[k] || {}; boxes[k] = { ...(was.color ? { color: was.color } : {}), ...(was.hidden ? { hidden: true } : {}), ...g }; };
+  const left = s.type === 'title' ? { align: 'left' } : {};
+  box('headline', { ...p.head, ...left });
+  if (p.callout) box('callout', { ...p.callout, ...left });
+  if (s.type === 'title'){ box('presenter', { ...p.presenter, ...left }); box('kicker', { ...p.kicker, ...left }); if (p.outcomes) box('outcomes', { ...p.outcomes, ...left }); }
+  for (const [b, g] of p.blocks) Object.assign(b, g);
+  for (const g of p.imgs){
+    const im = g.im;
+    for (const k of ['edge', 'focus', 'shape', 'oval', 'whole']) delete im[k];
+    Object.assign(im, { x: g.x, y: g.y, w: g.w, h: g.h }, g.edge ? { edge: true, focus: g.focus } : { whole: true });
+  }
+  s.look.cells = p.imgs.map(g => ({ x: g.x, y: g.y, w: g.w, h: g.h, ...(g.edge ? { edge: true } : {}) }));
+  if (pick.kind === 'title') return pick;
+  // a photo's name tag goes to its lower corner
+  const im = s.images[0]; let y = im ? im.y + im.h - 16 : 0;
+  for (const t of [...(s.texts || [])].reverse()){
+    const fs = Math.min(t.fs || 24, 24), tw = Math.min(im.w - 40, Math.ceil(posterW(mathToPlainText(stripFill(t.text)), fs, 600, 0)) + 28);
+    y -= Math.round(posterLines(t.text, fs, tw - 24, 600) * fs * 1.3 + 16);
+    Object.assign(t, { fs, w: tw, x: im.x + 16, y, bg: im.whole ? undefined : POSTER_PAPER, color: POSTER_INK, align: 'left' });
+    if (im.whole) delete t.bg;
+    y -= 8;
+  }
+  return pick;
+}
+/* a slide that keeps its own places: the wider type is eased down until each text takes the room it had, and a band
+   of colour goes behind the title when nothing else is up there (measured on the drawn slide) */
+function posterPlainBand(s, d){
+  if (s.type === 'section'){ s.look.panels = [{ x: 0, y: 0, w: 1280, h: 720 }]; return; }
+  for (const b of s.blocks || []){
+    if (!b.h || !b.w) continue;
+    const ex = isExampleBlock(b), step = b.style === 'step' ? blockStepCol(b) : 0, room = b.flowed ? b.h : Math.max(b.h, blockTextH(b) * 0.9);
+    const high = (hf, bf) => ex ? posterLines(b.headline + ' ' + b.body, bf, b.w, 500) * bf * 1.28
+      : (b.headline ? posterLines(b.headline, hf, b.w - step, 700, -0.01) * hf * 1.1 : 0) + (b.body ? posterLines(b.body, bf, b.w - step, 400) * bf * 1.28 + 5 : 0);
+    let k = 1; while (k > 0.8 && high(b.hfs * k, b.bfs * k) > room + 2) k -= 0.02;
+    if (k < 1){ b.hfs = Math.round(b.hfs * k); b.bfs = Math.round(b.bfs * k); }
+  }
+  const h = (s.boxes && s.boxes.headline) || {}, L = s.type === 'content' ? contentLayout(s).headline : null;
+  if (!s.headline || h.hidden || s.type === 'title') return;
+  if (L){
+    const w = h.w || L.w, was = h.fs || L.fs || 45, n = Math.max(1, blockLines(s.headline, was, w, true, true));
+    let fs = was; while (fs > 24 && posterLines(s.headline, fs, w, PH_WT, PH_LS) > n) fs--;
+    if (fs !== was) s.boxes = { ...(s.boxes || {}), headline: { ...h, fs } };
+  }
+  const host = el('div', '', 'position:fixed;left:-4000px;top:0;width:1280px;height:720px;');
+  document.body.appendChild(host);
+  try {
+    const node = renderSlide(s, { ...d, look: 'poster' }, { index: Math.max(0, d.slides.indexOf(s)), total: d.slides.length });
+    host.appendChild(node);
+    const base = host.getBoundingClientRect(), sc = base.width / 1280 || 1, box = n => { const q = n.getBoundingClientRect(); return { t: (q.top - base.top) / sc, b: (q.bottom - base.top) / sc, w: q.width, h: q.height }; };
+    const head = node.querySelector('[data-box="headline"]') || [...node.children].find(n => n.textContent.trim() === s.headline.trim());
+    if (!head) return;
+    const hb = box(head), end = Math.round(hb.b + 14);
+    if (hb.t > 130 || end > 260) return;
+    const clash = [...node.children].some(n => { if (n === head || n.matches('.lf-lookpanel,.lf-footer,.lf-credit,.lf-flow,.lf-runanchor,.lf-motif')) return false; const q = box(n.matches('svg') ? n.querySelector('path,line,circle,text,ellipse,rect') || n : n); return q.w > 0 && q.h > 0 && q.b > hb.t + 6 && q.t < end + 4; });
+    if (!clash) s.look.panels = [{ x: 0, y: 0, w: 1280, h: end }];
+  } finally { host.remove(); }
+}
+/* the whole lecture: the best kind for each slide, not the same one twice running where that can be helped */
+async function posterDeck(d){
+  await posterFontReady();
+  const all = [];
+  for (const s of d.slides) if (!s.look) all.push({ s, pics: await posterPics(s) });
+  return () => {
+    let prev = '';
+    const used = {}, fam = k => k.replace(/[RL]$/, '');
+    for (const { s, pics } of all){
+      const pick = posterOn(s, pics, d, opts => {
+        const cost = o => o.cost + (o.kind === prev ? 3 : fam(o.kind) === fam(prev) ? 1.6 : 0) + (used[o.kind] || 0) * 0.45;
+        return opts.reduce((a, b) => cost(b) < cost(a) ? b : a);
+      });
+      prev = pick ? pick.kind : '';
+      if (pick) used[prev] = (used[prev] || 0) + 1;
+    }
+  };
+}
+/* the switch, the colour, and one slide's arrangement */
+const POSTER_ORDER = Object.keys(POSTER_COLORS);
+const posterColorFor = d => POSTER_ORDER[[...(d.title || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % POSTER_ORDER.length];
+async function togglePoster(){
+  if (!guardDeck()) return;
+  const d = state.deck, btn = $('#btn-poster');
+  if (d.look){
+    checkpoint();
+    d.slides.forEach(posterOff); delete d.look;
+    state.sel = null; refreshAll(); renderLayoutPanel();
+    toast('Poster look off. Every slide is back where it was');
+    return;
+  }
+  if (!await picturesReady([d.id], { click: true })) return;
+  if (state.deck !== d || d.look) return;
+  btn.disabled = true;
+  try {
+    const go = await posterDeck(d);
+    if (state.deck !== d) return;
+    checkpoint();
+    d.look = 'poster';
+    if (!d.lookColor) d.lookColor = posterColorFor(d);
+    go();
+    state.sel = null; refreshAll(); renderLayoutPanel();
+    const kept = d.slides.filter(s => s.look && s.look.kind === 'plain').length;
+    toast(`Poster look on${kept ? `. ${kept} slide${kept === 1 ? ' keeps its' : 's keep their'} own arrangement` : ''}. Pick a color beside the button, or click it again to go back`, 6000);
+  } finally { btn.disabled = false; }
+}
+async function posterSlide(s, kind){
+  const d = state.deck, pics = await posterPics(s);
+  if (cur() !== s || !d.look) return;
+  await posterFontReady();
+  checkpoint();
+  posterOff(s);
+  pics.forEach((p, i) => { p.im = s.images[i]; });
+  posterOn(s, pics, d, opts => (kind && opts.find(o => o.kind === kind)) || opts[0]);
+  state.sel = null; refreshAll(); renderLayoutPanel();
+}
+/* a little drawing of a poster layout, from its own plan */
+function posterIcon(p, col){
+  const r = (o, f) => `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="${f}"/>`;
+  return `<svg viewBox="0 0 1280 720">${r({ x: 0, y: 0, w: 1280, h: 720 }, POSTER_PAPER)}${p.panels.map(q => r(q, q.paper ? POSTER_PAPER : col)).join('')}${p.imgs.map(q => r(q, '#7d8a92')).join('')}`
+    + `${p.head ? r({ x: p.head.x, y: p.head.y + 14, w: Math.min(p.head.w, 520), h: 48 }, POSTER_INK) : ''}${[...p.blocks.values()].map(g => r({ x: g.x, y: g.y + 6, w: Math.min(g.w * 0.8, 340), h: 24 }, POSTER_INK)).join('')}</svg>`;
+}
+async function posterCards(list, s){
+  list.appendChild(el('div', 'layout-note arr-head', '', 'Poster arrangement'));
+  const spot = el('div', 'poster-cards'); list.appendChild(spot);
+  list.appendChild(el('div', 'layout-note arr-head', '', 'Other layouts'));
+  const pics = await posterPics(s);
+  if (cur() !== s || !s.look || !spot.isConnected) return;
+  const t = JSON.parse(JSON.stringify(s));                 // plan on a copy, from the slide's own places
+  posterOff(t); if (t.arr && t.arr.kind !== 'pictures') restoreArrangement(t);
+  const opts = posterOptions(t, pics.map((p, i) => ({ ...p, im: t.images[i] })), state.deck);
+  if (!opts.length){ spot.appendChild(el('div', 'layout-note', '', 'This slide has its own arrangement, so the poster look only changes its colors and type')); return; }
+  for (const o of opts){
+    const card = el('div', 'layout-card' + (s.look.kind === o.kind ? ' current' : ''));
+    card.dataset.poster = o.kind; card.title = POSTER_NAMES[o.kind];
+    card.innerHTML = posterIcon(o.plan, posterPal(state.deck).accent);
+    card.appendChild(el('div', 'lc-name', '', POSTER_NAMES[o.kind]));
+    card.addEventListener('click', () => posterSlide(s, o.kind));
+    spot.appendChild(card);
+  }
+  cropSliders(spot, s);
+}
+/* a poster size as PowerPoint points: Arial stands in for the poster font there, so shrink until it wraps the same */
+function posterPt(text, fs, w, wt, ls){
+  const n = posterLines(text || '', fs, w, wt, ls);
+  let a = fs;
+  const wd = wt >= 600 ? 700 : 400, sub = 'Arial,"Liberation Sans",sans-serif', words = mathToPlainText(stripFill(text || '')).split(/\s+/);
+  while (a > 11 && (posterLines(text || '', a, w * 0.98, wd, 0, sub) > n || words.some(q => posterW(q, a, wd, 0, sub) > w * 0.97))) a--;
+  return Math.round(a * 0.75 * 2) / 2;
+}
+function cropSliders(list, s){
+  const crops = s.images.filter((m, i) => m.edge && !m.cutout && (m.wrap || i === 0 || s.look)).sort((a, b) => a.x - b.x);
+  for (const im of crops){
+    const lab = el('label', 'field arr-crop', '', im.wrap || (s.look && crops.length > 1) ? `Photo ${crops.indexOf(im) + 1} crop` : im.shape || arrangeKind(s) === 'idea' ? 'Photo crop' : im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
+    const r = document.createElement('input');
+    r.type = 'range'; r.id = 'arr-focus' + (crops.indexOf(im) || ''); r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
+    let marked = false;
+    r.addEventListener('input', () => { if (!marked){ checkpoint(); marked = true; } im.focus = +r.value / 100; renderEditor(); });
+    r.addEventListener('change', () => { marked = false; refreshAll(); });
+    lab.appendChild(r); list.appendChild(lab);
+  }
+}
 /* the Arrangement choices at the top of the Layout tab */
 function arrangementCards(list, s){
+  if (state.deck.look && s.look){ posterCards(list, s); return; }
   const wrap = arrangeKind(s) === 'pictures' || !!wrapSections(s, state.deck), names = wrap ? WRAP_NAMES : ARRANGE_NAMES;
   if (!wrap && !canArrange(s)) return;
   list.appendChild(el('div', 'layout-note arr-head', '', 'Arrangement'));
@@ -13840,16 +14505,7 @@ function arrangementCards(list, s){
     card.addEventListener('click', () => chooseArrangement(k));
     list.appendChild(card);
   }
-  const crops = s.images.filter((m, i) => m.edge && !m.cutout && (m.wrap || i === 0)).sort((a, b) => a.x - b.x);
-  for (const im of crops){
-    const lab = el('label', 'field arr-crop', '', im.wrap ? `Photo ${crops.indexOf(im) + 1} crop` : im.shape || arrangeKind(s) === 'idea' ? 'Photo crop' : im.w > im.h ? 'Photo crop: up to down' : 'Photo crop: left to right');
-    const r = document.createElement('input');
-    r.type = 'range'; r.id = 'arr-focus' + (crops.indexOf(im) || ''); r.min = 0; r.max = 100; r.value = Math.round((im.focus != null ? im.focus : 0.5) * 100);
-    let marked = false;
-    r.addEventListener('input', () => { if (!marked){ checkpoint(); marked = true; } im.focus = +r.value / 100; renderEditor(); });
-    r.addEventListener('change', () => { marked = false; refreshAll(); });
-    lab.appendChild(r); list.appendChild(lab);
-  }
+  cropSliders(list, s);
   if (state.deck.slides.some(x => x.arr)){
     const b = el('button', 'btn small arr-reset', '', 'Put every slide back to Original');
     b.type = 'button';
@@ -15531,8 +16187,14 @@ function wireUI(){
   });
   $('#btn-check').addEventListener('click', openDeckCheck);
   $('#btn-vary').addEventListener('click', varyLayouts);
+  $('#btn-poster').addEventListener('click', togglePoster);
+  $('#look-color').addEventListener('change', e => {
+    if (!state.deck || !state.deck.look) return;
+    checkpoint(); state.deck.lookColor = e.target.value; refreshAll(); renderLayoutPanel();
+  });
   $('#btn-relayout').addEventListener('click', () => {
     const s = cur(); if (!s) return;
+    if (state.deck.look && (!s.look || s.look.kind !== 'plain')){ posterSlide(s, s.look && s.look.kind).then(() => toast('Re-arranged')); return; }
     checkpoint();
     restoreArrangement(s);
     s.annotations.forEach(a => { a.x = a.y = null; });
@@ -16513,7 +17175,7 @@ async function idbMigrate(){
 async function init(){
   // shared slide styles, injected once (also embedded into exports)
   const st = document.createElement('style');
-  st.textContent = SLIDE_CSS;
+  st.textContent = slideCSS(true);
   document.head.appendChild(st);
 
   wireUI();
