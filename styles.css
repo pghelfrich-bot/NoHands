@@ -303,6 +303,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
   flex:1;overflow-y:auto;padding:6px 14px 14px;
   display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start;grid-auto-rows:max-content;
 }
+.poster-cards{grid-column:1/-1;display:grid;grid-template-columns:inherit;gap:inherit}
 .layout-card{
   border:1px solid var(--line);border-radius:9px;overflow:hidden;cursor:pointer;background:var(--panel);
   transition:border-color .12s;
